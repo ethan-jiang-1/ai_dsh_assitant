@@ -472,7 +472,7 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     expect(checkHardGuardSync(readOnlyCtx, 'mcp__notes__read_notes', { id: '1' })).toBeUndefined()
   })
 
-  it('runOfflineCalc refuses cross-root symlinks and intermediate symlink directories', () => {
+  it('runOfflineCalc refuses cross-root symlinks and intermediate symlink directories', async () => {
     const root = mkS2Temp('bug965-')
     const deskDir = join(root, 'desk')
     const authDir = join(root, 'auth')
@@ -483,17 +483,17 @@ describe('Round-7 Slice S2 regressions (BUG-960..969)', () => {
     symlinkSync(join(authDir, 'secret.txt'), join(deskDir, 'cross-root-link.txt'))
     symlinkSync(authSub, join(deskDir, 'cross-root-dir'))
 
-    const leafRes = runOfflineCalc('return readText("cross-root-link.txt")', [authDir, deskDir], deskDir)
+    const leafRes = await runOfflineCalc('return readText("cross-root-link.txt")', [authDir, deskDir], deskDir)
     expect(leafRes.ok).toBe(false)
     expect(leafRes.error).toMatch(/symlink|symbolic link/i)
 
-    const dirRes = runOfflineCalc('return readText("cross-root-dir/nested.txt")', [authDir, deskDir], deskDir)
+    const dirRes = await runOfflineCalc('return readText("cross-root-dir/nested.txt")', [authDir, deskDir], deskDir)
     expect(dirRes.ok).toBe(false)
     expect(dirRes.error).toMatch(/symlink|symbolic link/i)
 
     // Happy path: regular file inside allowed root still works.
     writeFileSync(join(deskDir, 'ok.txt'), '7\n', 'utf8')
-    const okRes = runOfflineCalc('return readText("ok.txt")', [authDir, deskDir], deskDir)
+    const okRes = await runOfflineCalc('return readText("ok.txt")', [authDir, deskDir], deskDir)
     expect(okRes).toMatchObject({ ok: true, result: '7\n' })
   })
 

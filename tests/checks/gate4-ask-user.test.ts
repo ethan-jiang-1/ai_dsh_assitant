@@ -60,8 +60,8 @@ describe('Round-4 R2 Gate 4 tier forbidden slug', () => {
       .toBe(true)
   })
 
-  it('Gate 4: dsh-command-compact, dsh-tool-jobs, dsh-tool-workflow, dsh-tool-agent-team, and dsh-plan-mode are forbidden on all 3 tiers', () => {
-    for (const slug of ['dsh-command-compact', 'dsh-tool-jobs', 'dsh-tool-workflow', 'dsh-tool-agent-team', 'dsh-plan-mode']) {
+  it('Gate 4: dsh-command-compact, dsh-tool-jobs, dsh-tool-workflow, dsh-tool-agent-team, dsh-tool-subagent-control, and dsh-plan-mode are forbidden on all 3 tiers', () => {
+    for (const slug of ['dsh-command-compact', 'dsh-tool-jobs', 'dsh-tool-workflow', 'dsh-tool-agent-team', 'dsh-tool-subagent-control', 'dsh-tool-session-control', 'dsh-plan-mode']) {
       const pkg = `@deepseek-ai/${slug}`
       for (const tier of ['cabinet-general', 'cabinet-external', 'cabinet-sealed'] as const) {
         const problems = presetIsolationProblems({ patchText: tierPatch({ [tier]: [pkg] }) })

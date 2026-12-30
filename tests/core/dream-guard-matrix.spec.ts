@@ -201,7 +201,7 @@ describe('D2: whole-subtree hard security fence on <dataDir>/shared/dream', () =
     expect(checkHardGuardSync(genCtx, 'grep', { pattern: 'Brief', path: env.deskDir })).toBeUndefined()
   })
 
-  it('rejects <dataDir>/shared/dream and its subpaths in isForbiddenAuthorizedDir and assertAllowedExternalRoot', () => {
+  it('rejects <dataDir>/shared/dream and its subpaths in isForbiddenAuthorizedDir and assertAllowedExternalRoot', async () => {
     const env = makeEnv()
     const boundaries = { userHome: env.userHome, dshHome: env.dshHome, dataDir: env.dataDir }
     expect(isForbiddenAuthorizedDir(env.dreamDir, boundaries)).toBeDefined()
@@ -210,7 +210,7 @@ describe('D2: whole-subtree hard security fence on <dataDir>/shared/dream', () =
     expect(assertAllowedExternalRoot(join(env.dreamDir, 'runs'), boundaries)).toBeDefined()
 
     // Negative control inside cabinet_calc sandbox even without an injected checkPath callback
-    const calcJson = runOfflineCalc(`return readText(${JSON.stringify(join(env.dreamDir, 'state.json'))})`, [env.deskDir, env.dataDir], env.deskDir, {
+    const calcJson = await runOfflineCalc(`return readText(${JSON.stringify(join(env.dreamDir, 'state.json'))})`, [env.deskDir, env.dataDir], env.deskDir, {
       dataDir: env.dataDir,
       allowConfidential: true,
       userHome: env.userHome,
@@ -219,7 +219,7 @@ describe('D2: whole-subtree hard security fence on <dataDir>/shared/dream', () =
     expect(calcJson.ok).toBe(false)
     expect(calcJson.error).toContain('control-plane')
 
-    const calcSnap = runOfflineCalc(`return readText(${JSON.stringify(join(env.dreamDir, 'snapshots', 'abc.txt'))})`, [env.deskDir, env.dataDir], env.deskDir, {
+    const calcSnap = await runOfflineCalc(`return readText(${JSON.stringify(join(env.dreamDir, 'snapshots', 'abc.txt'))})`, [env.deskDir, env.dataDir], env.deskDir, {
       dataDir: env.dataDir,
       allowConfidential: true,
       userHome: env.userHome,

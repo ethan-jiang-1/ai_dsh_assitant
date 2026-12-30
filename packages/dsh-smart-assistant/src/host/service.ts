@@ -213,6 +213,7 @@ export class CabinetHostService extends Service {
         dataDir: this.dataDir,
         dshHome: this.dshHome,
         userHome: this.userHome,
+        packageDir: this.packageDir,
       })
     }
     let loaded = load()
@@ -221,6 +222,32 @@ export class CabinetHostService extends Service {
       throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${detail})`)
     }
     const loadedDesk = readValueOrUndefined(loaded)?.deskDir
+    let canonicalLoadedDesk: string | undefined
+    if (loadedDesk !== undefined) {
+      const checkedLoadedDesk = validateDeskDir(loadedDesk, {
+        dataDir: this.dataDir,
+        dshHome: this.dshHome,
+        userHome: this.userHome,
+        packageDir: this.packageDir,
+      })
+      if (!checkedLoadedDesk.ok) {
+        throw new Error(`cabinet-host: refusing invalid cabinet.yaml deskDir "${loadedDesk}" (${checkedLoadedDesk.error})`)
+      }
+      canonicalLoadedDesk = checkedLoadedDesk.canonicalPath
+    }
+    let canonicalConfigDesk: string | undefined
+    if (config.deskDir !== undefined) {
+      const checkedConfigDesk = validateDeskDir(config.deskDir, {
+        dataDir: this.dataDir,
+        dshHome: this.dshHome,
+        userHome: this.userHome,
+        packageDir: this.packageDir,
+      })
+      if (!checkedConfigDesk.ok) {
+        throw new Error(`cabinet-host: refusing invalid config.deskDir "${config.deskDir}" (${checkedConfigDesk.error})`)
+      }
+      canonicalConfigDesk = checkedConfigDesk.canonicalPath
+    }
     const envDeskRaw = config.deskDir === undefined ? process.env.ASSISTANT_WORKSPACE?.trim() : undefined
     let envDesk: string | undefined
     if (envDeskRaw !== undefined && envDeskRaw !== '') {
@@ -237,8 +264,7 @@ export class CabinetHostService extends Service {
     }
     // `cabinet.yaml.deskDir` is the durable owner after first boot; config/env are only hints,
     // otherwise a panel relocation is silently reverted on the next launch/commit.
-    const deskHint = resolve((typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : undefined)
-      ?? config.deskDir ?? envDesk ?? join(this.dataDir, 'desk'))
+    const deskHint = resolve(canonicalLoadedDesk ?? canonicalConfigDesk ?? envDesk ?? join(this.dataDir, 'desk'))
     const dshHomeRes = openExistingBoundaryOrAbsent(this.dshHome, 'DSH home')
     // fail-open-ok: read-only pack search hint; dataDir checked sep | owner: cabinet-host | approver: arch | expires: 2027-06-30
     const dshHomeBoundary = dshHomeRes.kind === 'ok' ? dshHomeRes.value : undefined
@@ -270,7 +296,7 @@ export class CabinetHostService extends Service {
       throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${'reason' in loaded ? loaded.reason : loaded.kind})`)
     }
 
-    this.activeDeskDir = resolve(this.manifest.deskDir ?? config.deskDir ?? envDesk ?? deskHint)
+    this.activeDeskDir = resolve(canonicalLoadedDesk ?? this.manifest.deskDir ?? canonicalConfigDesk ?? envDesk ?? deskHint)
     this.observability = installCabinetHostLogger(ctx, this.dshHome, { deskDir: this.activeDeskDir })
     if (resolvedPack.warning !== undefined) {
       cabinetLogger(ctx, 'host').warn(resolvedPack.warning)

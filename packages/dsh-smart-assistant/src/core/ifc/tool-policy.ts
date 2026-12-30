@@ -14,6 +14,7 @@ import {
   EXTERNAL_WEB_TOOLS,
   MCP_RESOURCE_TOOLS,
   SHELL_TOOLS,
+  SUBAGENT_CONTROL_TOOLS,
   TOOL_CATALOG,
   UNSAFE_MCP_TOOLS,
   UNTRUSTED_PRODUCER_TOOLS,
@@ -264,6 +265,34 @@ export const BUILTIN_TOOL_POLICY_RULES: readonly ToolPolicyRuleInput[] = [
     description: 'Global redline: run_workflow scripting is forbidden across cabinet tiers.',
   },
   {
+    id: 'builtin-deny-send-message',
+    match: 'send_message',
+    allowedTiers: [],
+    risk: 'deny',
+    description: 'Global redline: tool-subagent-control send_message is forbidden to block cross-tier messaging bypasses.',
+  },
+  {
+    id: 'builtin-deny-list-agents',
+    match: 'list_agents',
+    allowedTiers: [],
+    risk: 'deny',
+    description: 'Global redline: tool-subagent-control list_agents is forbidden to prevent cross-tier agent discovery.',
+  },
+  {
+    id: 'builtin-deny-wait-agent',
+    match: 'wait_agent',
+    allowedTiers: [],
+    risk: 'deny',
+    description: 'Global redline: tool-subagent-control wait_agent is forbidden across cabinet tiers.',
+  },
+  {
+    id: 'builtin-deny-interrupt-agent',
+    match: 'interrupt_agent',
+    allowedTiers: [],
+    risk: 'deny',
+    description: 'Global redline: tool-subagent-control interrupt_agent is forbidden across cabinet tiers.',
+  },
+  {
     id: 'builtin-playwright-mcp',
     match: 'mcp__playwright-mcp__*',
     mcpServer: 'playwright-mcp',
@@ -373,6 +402,7 @@ function isRedlineTarget(match: string): boolean {
     || UNSAFE_MCP_TOOLS.has(match)
     || match.toLowerCase().includes('run_code_unsafe')
     || SHELL_TOOLS.has(match)
+    || SUBAGENT_CONTROL_TOOLS.has(match)
     || WORKFLOW_TOOLS.has(match)
     || match.startsWith('terminal_')
   ) {

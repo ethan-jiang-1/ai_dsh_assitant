@@ -49,16 +49,16 @@ export function registerCabinetCalcTool(
       },
     },
     isConcurrencySafe: () => true,
-    execute: async ({ code, timeout_ms }) => {
+    execute: async ({ code, timeout_ms }, exec) => {
       const seat = host.resolveEffectiveSeat(agent)
       const cwd = host.resolveSessionCwd(agent)
       if (!resolveEffectiveCapabilities(seat).calc) {
-        return Promise.resolve({
+        return {
           ok: false,
           resultJson: 'null',
           filesRead: [],
           error: `cabinet_calc is disabled for seat "${seat.id}" (${seat.preset}).`,
-        })
+        }
       }
       const permittedKnowledgeRoots = host
         .resolveSeatKnowledge(seat, true)
@@ -75,13 +75,14 @@ export function registerCabinetCalcTool(
         ...permittedKnowledgeRoots,
       ]
       const guardCtx = await host.resolveHardGuardContext(agent)
-      const res = runOfflineCalc(code, roots, cwd, {
+      const res = await runOfflineCalc(code, roots, cwd, {
         ...(timeout_ms !== undefined ? { timeoutMs: Math.min(timeout_ms, 2000) } : {}),
         dshHome: host.dshHome,
         userHome: host.userHome,
         dataDir: host.dataDir,
         allowConfidential: seat.clearance === 'confidential',
         checkPath: canonical => checkHardGuardSync(guardCtx, 'cabinet_calc', { file_path: canonical }),
+        signal: exec.signal,
       })
       let touchedUntrusted = false
       const seatAuthRoots = seat.authorizedDirs.map(d => d.path)
@@ -104,13 +105,13 @@ export function registerCabinetCalcTool(
       if (!res.ok) {
         log.warn(`cabinet_calc failed seat=${seat.id}: ${res.error ?? 'unknown error'}`)
       }
-      return Promise.resolve({
+      return {
         ok: res.ok,
         resultJson: res.ok ? JSON.stringify(res.result, null, 2) : 'null',
         filesRead: [...res.filesRead],
         ...(touchedUntrusted ? { untrusted: true } : {}),
         ...(res.error !== undefined ? { error: res.error } : {}),
-      })
+      }
     },
   }))
 }

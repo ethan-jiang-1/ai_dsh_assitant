@@ -46,6 +46,8 @@ const HEADLESS_CODING_PACKAGES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-command-goal',
   '@deepseek-ai/dsh-command-compact',
   '@deepseek-ai/dsh-tool-agent-team',
+  '@deepseek-ai/dsh-tool-subagent-control',
+  '@deepseek-ai/dsh-tool-session-control',
 ])
 const SHARED_SUBAGENT_PACKAGE = '@deepseek-ai/dsh-tool-subagent'
 

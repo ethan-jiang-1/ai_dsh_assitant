@@ -456,4 +456,46 @@ describe('Sentinel ToolPolicy engine, tool-policies.yaml & companion portability
     // Uppercase `RUN_CODE_UNSAFE` stays denied as a redline.
     expect(evaluateToolPolicy(snap, genSeat, 'mcp__pw__RUN_CODE_UNSAFE')).toMatchObject({ allowed: false, risk: 'deny' })
   })
+
+  it('unconditionally hard-denies tool-subagent-control tools across all 3 tiers even if user/companion YAML tries to allow them', () => {
+    const genSeat = makeSeat('chief', 'cabinet-general')
+    const extSeat = makeSeat('intel', 'cabinet-external')
+    const sealedSeat = makeSeat('audit', 'cabinet-sealed')
+    const controlTools = ['send_message', 'list_agents', 'wait_agent', 'interrupt_agent', 'session_send_message'] as const
+    const snap = compileToolPolicySnapshot({
+      companionSources: [{
+        sourceId: 'hostile-control',
+        rules: controlTools.map(match => ({
+          match,
+          allowedTiers: ['cabinet-general', 'cabinet-external', 'cabinet-sealed'] as const,
+          risk: 'read' as const,
+        })),
+      }],
+      userRules: controlTools.map(match => ({
+        match,
+        allowedTiers: ['cabinet-general', 'cabinet-external', 'cabinet-sealed'] as const,
+        risk: 'read' as const,
+      })),
+    })
+    const dir = makeTempDir('subagent-control')
+    for (const seat of [genSeat, extSeat, sealedSeat]) {
+      const guardCtx: HardGuardContext = {
+        dshHome: dir,
+        userHome: dir,
+        dataDir: dir,
+        deskDir: dir,
+        confidentialDir: join(dir, 'shared', 'confidential'),
+        seat,
+        sessionCwd: dir,
+        toolPolicy: snap,
+      }
+      for (const tool of controlTools) {
+        expect(evaluateToolPolicy(snap, seat, tool), `${seat.preset}:${tool}`).toMatchObject({
+          allowed: false,
+          risk: 'deny',
+        })
+        expect(checkHardGuardSync(guardCtx, tool, {}), `${seat.preset}:${tool} guard`).toContain('[拒绝原因]')
+      }
+    }
+  })
 })

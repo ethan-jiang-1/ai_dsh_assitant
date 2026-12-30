@@ -368,7 +368,6 @@ export function scaffoldPackDirectory(options: ScaffoldPackOptions): ReadResult<
   write('desk/README.md', `# ${name} Desk\n\nWorking deliverables and input files for ${name}.\n`)
   write('shared/MEMORY.md', '# Shared Cabinet Memory\n')
   write('shared/commitments.md', '# Standing Commitments\n')
-  write('shared/conflicts.json', '[]\n')
 
   const primaryRes = scaffoldSeatFiles({
     packDir,

@@ -33,7 +33,7 @@
  * @module src/core/ifc/calc
  */
 import { join, resolve } from 'node:path'
-import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads'
+import { MessageChannel, Worker } from 'node:worker_threads'
 import { discoverKnowledgeDirectory, matchKnowledgeCollectionPath } from '../knowledge/catalog.ts'
 import { openFileParentBoundary, statAbsolutePathNoFollow } from '../safety/fs.ts'
 import { describeFailure } from '../safety/result.ts'
@@ -51,11 +51,19 @@ const MAX_READ_BYTES = 2 * 1024 * 1024
 const MAX_RESULT_BYTES = 4 * 1024 * 1024
 const MAX_ERROR_CHARS = 500
 const WORKER_OVERHEAD_MS = 5_000
-const BRIDGE_STATE_IDLE = 0
-const BRIDGE_STATE_READ_REQ = 1
-const BRIDGE_STATE_DONE = 2
 const WORKER_WAIT_IDLE = 0
 const WORKER_WAIT_READY = 1
+// Node/V8 quirk: process-wide `--max-old-space-size` (e.g. via `NODE_OPTIONS`) overrides Worker
+// `maxOldGenerationSizeMb`, so clean-env verification must clear `NODE_OPTIONS`.
+const WORKER_RESOURCE_LIMITS = {
+  maxOldGenerationSizeMb: 64,
+  maxYoungGenerationSizeMb: 16,
+  codeRangeSizeMb: 16,
+  stackSizeMb: 2,
+} as const
+/** Host-side fallback when Node/V8 ignores Worker `resourceLimits` under an inherited `--max-old-space-size`. */
+const WORKER_RSS_WATCHDOG_BYTES = 512 * 1024 * 1024
+const WORKER_RSS_POLL_MS = 100
 
 /**
  * Refuse dynamic `import(...)` in the calculation body (BUG-137 + BUG-177). `node:vm` evaluates
@@ -92,7 +100,12 @@ const CALC_BOOTSTRAP = `(function install(hostBridge) {
     if (typeof arg !== 'string' || arg.trim() === '') {
       throw new ErrorCtor(kind + ' requires a single non-empty file path argument');
     }
-    var envelope = parse(hostBridge('readText', arg));
+    var envelope;
+    try {
+      envelope = parse(hostBridge('readText', arg));
+    } catch (_err) {
+      throw new ErrorCtor(kind + ' failed');
+    }
     if (envelope === null || envelope.ok !== true) {
       throw new ErrorCtor(envelope !== null && typeof envelope.error === 'string' ? envelope.error : kind + ' failed');
     }
@@ -355,6 +368,17 @@ const {
 
 const ctrl = new Int32Array(ctrlBuffer);
 const startTime = Date.now();
+const atomicsStore = Atomics.store;
+const atomicsLoad = Atomics.load;
+const atomicsWait = Atomics.wait;
+const dateNow = Date.now;
+const mathMax = Math.max;
+const postMsg = port.postMessage.bind(port);
+const recvMsg = receiveMessageOnPort;
+const BRIDGE_ERR_JSON = '{"ok":false,"error":"calculation bridge error"}';
+const BRIDGE_REQ_ERR_JSON = '{"ok":false,"error":"invalid calculation bridge request"}';
+const BRIDGE_TIMEOUT_JSON = '{"ok":false,"error":"calculation bridge timed out"}';
+const BRIDGE_FAIL_JSON = '{"ok":false,"error":"calculation bridge failed"}';
 
 function safeDescribeReason(reason) {
   if (typeof reason === 'string') return reason.slice(0, maxErrorChars);
@@ -391,15 +415,12 @@ function finish(outcome) {
   if (finished) return;
   finished = true;
   try {
-    port.postMessage(outcome);
+    postMsg({ type: 'done', outcome });
   } catch {
     try {
-      port.postMessage({ ok: false, error: 'calculation result could not be transferred' });
+      postMsg({ type: 'done', outcome: { ok: false, error: 'calculation result could not be transferred' } });
     } catch {}
   }
-  Atomics.store(ctrl, 0, ${BRIDGE_STATE_DONE});
-  Atomics.notify(ctrl, 0);
-  try { port.close(); } catch {}
 }
 
 let hasUnhandledRejection = false;
@@ -415,23 +436,25 @@ process.on('uncaughtException', (error) => {
 });
 
 function hostBridge(kind, arg) {
-  if (typeof kind !== 'string' || typeof arg !== 'string') {
-    return JSON.stringify({ ok: false, error: 'invalid calculation bridge request' });
+  try {
+    if (typeof kind !== 'string' || typeof arg !== 'string') {
+      return BRIDGE_REQ_ERR_JSON;
+    }
+    const remaining = mathMax(timeoutMs - (dateNow() - startTime), 50);
+    atomicsStore(ctrl, 0, ${WORKER_WAIT_IDLE});
+    postMsg({ type: 'read', kind, arg });
+    const waitRes = atomicsWait(ctrl, 0, ${WORKER_WAIT_IDLE}, remaining + ${WORKER_OVERHEAD_MS});
+    if (waitRes === 'timed-out' && atomicsLoad(ctrl, 0) === ${WORKER_WAIT_IDLE}) {
+      return BRIDGE_TIMEOUT_JSON;
+    }
+    const msg = recvMsg(port);
+    if (!msg || typeof msg.message !== 'string') {
+      return BRIDGE_FAIL_JSON;
+    }
+    return msg.message;
+  } catch {
+    return BRIDGE_ERR_JSON;
   }
-  const remaining = Math.max(timeoutMs - (Date.now() - startTime), 50);
-  Atomics.store(ctrl, 1, ${WORKER_WAIT_IDLE});
-  port.postMessage({ kind, arg });
-  Atomics.store(ctrl, 0, ${BRIDGE_STATE_READ_REQ});
-  Atomics.notify(ctrl, 0);
-  const waitRes = Atomics.wait(ctrl, 1, ${WORKER_WAIT_IDLE}, remaining + ${WORKER_OVERHEAD_MS});
-  if (waitRes === 'timed-out' && Atomics.load(ctrl, 1) === ${WORKER_WAIT_IDLE}) {
-    return JSON.stringify({ ok: false, error: 'calculation bridge timed out' });
-  }
-  const msg = receiveMessageOnPort(port);
-  if (!msg || typeof msg.message !== 'string') {
-    return JSON.stringify({ ok: false, error: 'calculation bridge failed' });
-  }
-  return msg.message;
 }
 
 let outcome;
@@ -500,10 +523,11 @@ interface WorkerOutcome {
 /**
  * Run deterministic JS arithmetic inside a freshly created, hardened, zero-network `node:vm`
  * realm isolated in a disposable `node:worker_threads` Worker. All file reads are fenced via
- * `resolveCanonicalSync` against `allowedReadRoots` and reject credential paths. The public
- * synchronous signature is unchanged (BUG-137, BUG-176).
+ * `resolveCanonicalSync` against `allowedReadRoots` and reject credential paths. Runs as a single
+ * non-blocking async implementation on the host event loop while keeping `readText`/`readCsv`
+ * synchronous inside the Worker (BUG-137, BUG-176).
  */
-export function runOfflineCalc(
+export async function runOfflineCalc(
   code: string,
   allowedReadRoots: readonly string[],
   cwd: string,
@@ -514,11 +538,15 @@ export function runOfflineCalc(
     readonly dataDir?: string
     readonly allowConfidential?: boolean
     readonly checkPath?: (canonicalPath: string) => string | undefined
+    readonly signal?: AbortSignal
   } = {},
-): OfflineCalcResult {
+): Promise<OfflineCalcResult> {
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2_000, 100), 10_000)
   const filesRead: string[] = []
 
+  if (options.signal?.aborted === true) {
+    return { ok: false, error: 'calculation aborted', filesRead }
+  }
   if (typeof code !== 'string') {
     return { ok: false, error: 'calculation code must be a string', filesRead }
   }
@@ -648,81 +676,146 @@ export function runOfflineCalc(
   }
 
   const { port1, port2 } = new MessageChannel()
-  const ctrl = new Int32Array(new SharedArrayBuffer(8))
-  let worker: Worker | undefined
-  let workerError: string | undefined
+  const ctrl = new Int32Array(new SharedArrayBuffer(4))
 
-  try {
-    worker = new Worker(CALC_WORKER_SOURCE, {
-      eval: true,
-      execArgv: [],
-      workerData: {
-        code,
-        timeoutMs,
-        maxErrorChars: MAX_ERROR_CHARS,
-        maxResultBytes: MAX_RESULT_BYTES,
-        bootstrapSource: CALC_BOOTSTRAP,
-        port: port2,
-        ctrlBuffer: ctrl.buffer,
-      },
-      transferList: [port2],
-    })
-    worker.unref()
-    port1.unref()
-    worker.on('error', (err) => {
-      workerError ??= describeError(err)
-    })
-    port1.on('messageerror', () => {
-      workerError ??= 'calculation bridge message error'
-    })
+  return new Promise<OfflineCalcResult>((resolveResult) => {
+    let worker: Worker | undefined
+    let workerError: string | undefined
+    let settled = false
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined
+    let memoryWatchdogTimer: ReturnType<typeof setInterval> | undefined
 
-    const deadline = Date.now() + timeoutMs + WORKER_OVERHEAD_MS
-    while (true) {
-      const remaining = deadline - Date.now()
-      if (remaining <= 0) {
-        return { ok: false, error: `calculation timed out after ${timeoutMs}ms`, filesRead }
+    const onAbort = (): void => {
+      settle({ ok: false, error: 'calculation aborted', filesRead })
+    }
+
+    const settle = (result: OfflineCalcResult): void => {
+      if (settled) return
+      settled = true
+      if (deadlineTimer !== undefined) {
+        clearTimeout(deadlineTimer)
+        deadlineTimer = undefined
       }
-      const waitRes = Atomics.wait(ctrl, 0, BRIDGE_STATE_IDLE, remaining)
-      const state = Atomics.load(ctrl, 0)
-      if (state === BRIDGE_STATE_READ_REQ) {
-        Atomics.store(ctrl, 0, BRIDGE_STATE_IDLE)
-        const req = receiveMessageOnPort(port1)?.message as { kind?: unknown; arg?: unknown } | undefined
-        const resp = hostBridge(req?.kind, req?.arg)
-        port1.postMessage(resp)
-        Atomics.store(ctrl, 1, WORKER_WAIT_READY)
-        Atomics.notify(ctrl, 1)
-        continue
+      if (memoryWatchdogTimer !== undefined) {
+        clearInterval(memoryWatchdogTimer)
+        memoryWatchdogTimer = undefined
       }
-      if (state === BRIDGE_STATE_DONE) {
-        const outcome = receiveMessageOnPort(port1)?.message as WorkerOutcome | undefined
-        if (!outcome || ! outcome.ok || typeof outcome.raw !== 'string') {
-          return {
-            ok: false,
-            error: outcome?.error ?? workerError ?? 'calculation failed',
-            filesRead,
-          }
-        }
-        const decoded = JSON.parse(outcome.raw) as { ok?: unknown; result?: unknown; error?: unknown }
-        if (decoded.ok !== true) {
-          return {
-            ok: false,
-            error: typeof decoded.error === 'string' ? decoded.error : 'calculation failed',
-            filesRead,
-          }
-        }
-        return { ok: true, result: decoded.result === undefined ? null : decoded.result, filesRead }
-      }
-      if (waitRes === 'timed-out') {
-        return { ok: false, error: workerError ?? `calculation timed out after ${timeoutMs}ms`, filesRead }
+      options.signal?.removeEventListener('abort', onAbort)
+      port1.removeAllListeners()
+      try { port1.close() } catch {}
+      try { port2.close() } catch {}
+      Atomics.store(ctrl, 0, WORKER_WAIT_READY)
+      Atomics.notify(ctrl, 0)
+      if (worker !== undefined) {
+        void worker.terminate().catch(() => {}).finally(() => {
+          resolveResult(result)
+        })
+      } else {
+        resolveResult(result)
       }
     }
-  } catch (error) {
-    return { ok: false, error: describeError(error), filesRead }
-  } finally {
-    port1.close()
-    try { port2.close() } catch {}
-    if (worker) {
-      void worker.terminate().catch(() => {})
+
+    try {
+      worker = new Worker(CALC_WORKER_SOURCE, {
+        eval: true,
+        execArgv: [],
+        resourceLimits: WORKER_RESOURCE_LIMITS,
+        workerData: {
+          code,
+          timeoutMs,
+          maxErrorChars: MAX_ERROR_CHARS,
+          maxResultBytes: MAX_RESULT_BYTES,
+          bootstrapSource: CALC_BOOTSTRAP,
+          port: port2,
+          ctrlBuffer: ctrl.buffer,
+        },
+        transferList: [port2],
+      })
+
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+      if (options.signal?.aborted === true) {
+        settle({ ok: false, error: 'calculation aborted', filesRead })
+        return
+      }
+
+      deadlineTimer = setTimeout(() => {
+        settle({ ok: false, error: workerError ?? `calculation timed out after ${timeoutMs}ms`, filesRead })
+      }, timeoutMs + WORKER_OVERHEAD_MS)
+
+      // Node/V8 quirk: an inherited `--max-old-space-size` in NODE_OPTIONS overrides Worker
+      // `maxOldGenerationSizeMb`. Track whole-process RSS growth as a fallback bound while this
+      // isolated worker runs, so a heap bomb cannot grow the host process to several gigabytes.
+      const rssBaseline = process.memoryUsage().rss
+      memoryWatchdogTimer = setInterval(() => {
+        if (settled) return
+        const growth = process.memoryUsage().rss - rssBaseline
+        if (growth > WORKER_RSS_WATCHDOG_BYTES) {
+          workerError ??= `calculation exceeded memory limit (RSS grew by ${String(Math.round(growth / (1024 * 1024)))} MiB)`
+          settle({ ok: false, error: workerError, filesRead })
+        }
+      }, WORKER_RSS_POLL_MS)
+
+      port1.on('message', (msg: unknown) => {
+        if (settled || msg === null || typeof msg !== 'object') return
+        const payload = msg as { type?: unknown; kind?: unknown; arg?: unknown; outcome?: unknown }
+        if (payload.type === 'read') {
+          const resp = hostBridge(payload.kind, payload.arg)
+          try { port1.postMessage(resp) } catch {}
+          Atomics.store(ctrl, 0, WORKER_WAIT_READY)
+          Atomics.notify(ctrl, 0)
+          return
+        }
+        if (payload.type === 'done') {
+          const outcome = payload.outcome as WorkerOutcome | undefined
+          if (!outcome || !outcome.ok || typeof outcome.raw !== 'string') {
+            settle({
+              ok: false,
+              error: outcome?.error ?? workerError ?? 'calculation failed',
+              filesRead,
+            })
+            return
+          }
+          try {
+            const decoded = JSON.parse(outcome.raw) as { ok?: unknown; result?: unknown; error?: unknown }
+            if (decoded.ok !== true) {
+              settle({
+                ok: false,
+                error: typeof decoded.error === 'string' ? decoded.error : 'calculation failed',
+                filesRead,
+              })
+              return
+            }
+            settle({ ok: true, result: decoded.result === undefined ? null : decoded.result, filesRead })
+          } catch (error) {
+            settle({ ok: false, error: describeError(error), filesRead })
+          }
+        }
+      })
+
+      port1.on('messageerror', () => {
+        workerError ??= 'calculation bridge message error'
+        settle({ ok: false, error: workerError, filesRead })
+      })
+
+      worker.on('error', (err) => {
+        workerError ??= describeError(err)
+        settle({ ok: false, error: workerError, filesRead })
+      })
+
+      worker.on('exit', (exitCode) => {
+        // Let any already-queued port message (the `done` envelope posted before exit) deliver first.
+        setTimeout(() => {
+          if (!settled) {
+            settle({
+              ok: false,
+              error: workerError ?? (exitCode === 0 ? 'calculation exited without result' : `calculation worker exited with code ${String(exitCode)}`),
+              filesRead,
+            })
+          }
+        }, 50)
+      })
+    } catch (error) {
+      settle({ ok: false, error: describeError(error), filesRead })
     }
-  }
+  })
 }

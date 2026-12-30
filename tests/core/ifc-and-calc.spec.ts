@@ -367,9 +367,9 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     expect(entries[0]?.outcome).toBe('allowed-once')
   })
 
-  it('runOfflineCalc executes deterministic CSV arithmetic and blocks fetch/process/require/escape', () => {
+  it('runOfflineCalc executes deterministic CSV arithmetic and blocks fetch/process/require/escape', async () => {
     const env = buildSandboxEnv()
-    const okRes = runOfflineCalc(
+    const okRes = await runOfflineCalc(
       `const rows = readCsv('numbers.csv');
        const profits = rows.map(r => Number(r.revenue) - Number(r.cost));
        return { count: rows.length, totalProfit: sum(profits), avg: round(mean(profits), 2) };`,
@@ -381,15 +381,15 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     expect(okRes.result).toEqual({ count: 2, totalProfit: 950, avg: 475 })
 
     // Network fetch is physically undefined in VM sandbox
-    const netRes = runOfflineCalc('return fetch(\'https://1.1.1.1\')', [env.deskDir], env.deskDir)
+    const netRes = await runOfflineCalc('return fetch(\'https://1.1.1.1\')', [env.deskDir], env.deskDir)
     expect(netRes.ok).toBe(false)
 
     // Reading outside allowed roots is rejected
-    const escRes = runOfflineCalc(`return readText('${join(env.dshHome, '.credentials.json')}')`, [env.deskDir], env.deskDir, { dshHome: env.dshHome })
+    const escRes = await runOfflineCalc(`return readText('${join(env.dshHome, '.credentials.json')}')`, [env.deskDir], env.deskDir, { dshHome: env.dshHome })
     expect(escRes.ok).toBe(false)
   })
 
-  it('hard-contains cabinet_calc — no host realm, no prototype pollution, no this/arguments/Function escape', () => {
+  it('hard-contains cabinet_calc — no host realm, no prototype pollution, no this/arguments/Function escape', async () => {
     const env = buildSandboxEnv()
     const calc = (code: string, timeoutMs?: number) => runOfflineCalc(code, [env.deskDir], env.deskDir, {
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -399,16 +399,16 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     const pollutionMarker = 'bug137HostPolluted'
 
     // Baseline: ordinary deterministic arithmetic keeps working.
-    expect(calc('return 2 + 2')).toEqual({ ok: true, result: 4, filesRead: [] })
-    const readBack = calc("return readText('brief.md')")
+    expect(await calc('return 2 + 2')).toEqual({ ok: true, result: 4, filesRead: [] })
+    const readBack = await calc("return readText('brief.md')")
     expect(readBack.ok).toBe(true)
     expect(readBack.result).toBe('ok')
     expect(readBack.filesRead).toHaveLength(1)
     expect(readBack.filesRead[0]?.endsWith('/brief.md')).toBe(true)
 
     // (a) No host global is reachable, and no injected helper carries a host constructor chain.
-    const globals = calc('return { process: typeof process, require: typeof require, fetch: typeof fetch, fs: typeof fs }')
-    expect(globals.ok).toBe(true)
+    const globals = await calc('return { process: typeof process, require: typeof require, fetch: typeof fetch, fs: typeof fs }')
+    expect(globals.ok, JSON.stringify(globals)).toBe(true)
     expect(globals.result).toEqual({ process: 'undefined', require: 'undefined', fetch: 'undefined', fs: 'undefined' })
 
     const escapeAttempts = [
@@ -426,7 +426,7 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
       "try { readText(5) } catch (error) { return error.constructor.constructor('return process')() }",
     ]
     for (const code of escapeAttempts) {
-      const res = calc(code)
+      const res = await calc(code)
       expect(res.ok, code).toBe(false)
       expect(JSON.stringify(res), code).not.toContain('pid')
       expect(JSON.stringify(res), code).not.toContain('getBuiltinModule')
@@ -441,22 +441,22 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
       `Object.prototype.constructor.${pollutionMarker} = 'PWNED'; return 1`,
       `Function.prototype.${pollutionMarker} = 'PWNED'; return 1`,
     ]) {
-      expect(calc(code).ok, code).toBe(false)
+      expect((await calc(code)).ok, code).toBe(false)
     }
     expect(pollutionMarker in {}).toBe(false)
     expect((Object.prototype as Record<string, unknown>)[pollutionMarker]).toBeUndefined()
 
     // Realm hardening is observable: intrinsics are frozen and constructor access is gone.
-    expect(calc('return Object.isFrozen(Object.prototype)').result).toBe(true)
-    expect(calc('return typeof ({}).constructor').result).toBe('undefined')
-    expect(calc('readText = 1; return 1').ok).toBe(false)
-    expect(calc("Error.prepareStackTrace = () => 'x'; return 1").ok).toBe(false)
+    expect((await calc('return Object.isFrozen(Object.prototype)')).result).toBe(true)
+    expect((await calc('return typeof ({}).constructor')).result).toBe('undefined')
+    expect((await calc('readText = 1; return 1')).ok).toBe(false)
+    expect((await calc("Error.prepareStackTrace = () => 'x'; return 1")).ok).toBe(false)
 
     // Dynamic import() is refused before evaluation (its rejection reason is a host TypeError).
-    const imported = calc("return import('node:fs')")
+    const imported = await calc("return import('node:fs')")
     expect(imported.ok).toBe(false)
     expect(imported.error).toContain('import()')
-    expect(calc("return import /* comment */ ('node:fs')").ok).toBe(false)
+    expect((await calc("return import /* comment */ ('node:fs')")).ok).toBe(false)
 
     // BUG-177: ECMAScript LineTerminator (\r, \u2028, \u2029) & V8 Annex B HTML comments (<!-- / -->)
     // must never bypass the dynamic import guard to leak Worker-realm TypeError.constructor.constructor.
@@ -469,14 +469,14 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
       "\"/*\"; import('node:fs').catch(e => { throw new Error('PWNED_PID=' + e.constructor.constructor('return process.pid')()); }); \"*/\"; return 1",
     ]
     for (const payload of importBypasses) {
-      const res = calc(payload)
+      const res = await calc(payload)
       expect(res.ok, payload).toBe(false)
       expect(res.error, payload).toContain('import()')
       expect(res.error, payload).not.toContain('PWNED')
     }
 
     // Runaway calculation is still bounded by the timeout.
-    const timedOut = calc('while (true) {}', 150)
+    const timedOut = await calc('while (true) {}', 150)
     expect(timedOut.ok).toBe(false)
     expect(timedOut.error).toContain('timed out')
   })
@@ -837,14 +837,14 @@ describe('Lite-IFC taint durability (explicit atomic sidecar, reload on boot) (B
 
     // BUG-284: cabinet_calc blocks control-plane json, confidential for non-confidential seat, and symlinks
     symlinkSync(join(env.deskDir, 'numbers.csv'), join(env.deskDir, 'link.csv'))
-    const calcConf = runOfflineCalc('return readText("shared/confidential/board.txt")', [env.deskDir, env.dataDir], env.deskDir, {
+    const calcConf = await runOfflineCalc('return readText("shared/confidential/board.txt")', [env.deskDir, env.dataDir], env.deskDir, {
       dataDir: env.dataDir,
       allowConfidential: false,
       userHome: env.userHome,
       dshHome: env.dshHome,
     })
     expect(calcConf.ok).toBe(false)
-    const calcLink = runOfflineCalc('return readText("link.csv")', [env.deskDir], env.deskDir, {
+    const calcLink = await runOfflineCalc('return readText("link.csv")', [env.deskDir], env.deskDir, {
       dataDir: env.dataDir,
       allowConfidential: true,
     })
@@ -858,7 +858,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
   }
   const readCsv = (dir: string, file: string) => runOfflineCalc(`return readCsv(${JSON.stringify(file)})`, [dir], dir)
 
-  it('keeps a quoted cell with an embedded newline on ONE row and preserves the amount after it', () => {
+  it('keeps a quoted cell with an embedded newline on ONE row and preserves the amount after it', async () => {
     const dir = makeTemp()
     csvFile(dir, 'data.csv', [
       'name,note,amount',
@@ -868,7 +868,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
       '',
     ].join('\r\n'))
 
-    const res = readCsv(dir, 'data.csv')
+    const res = await readCsv(dir, 'data.csv')
     expect(res.ok).toBe(true)
     expect(res.result).toEqual([
       { name: 'Alice', note: 'line1\nline2', amount: '1,234.56' },
@@ -878,7 +878,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(res.filesRead[0]?.endsWith('/data.csv')).toBe(true)
   })
 
-  it('feeds downstream deterministic arithmetic with the whole quoted amount (no NaN, no under-count)', () => {
+  it('feeds downstream deterministic arithmetic with the whole quoted amount (no NaN, no under-count)', async () => {
     const dir = makeTemp()
     csvFile(dir, 'purchases.csv', [
       'item,note,amount',
@@ -888,7 +888,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
       '',
     ].join('\r\n'))
 
-    const res = runOfflineCalc(
+    const res = await runOfflineCalc(
       'const rows = readCsv("purchases.csv");'
       + ' const amounts = rows.map(r => Number(r.amount.replace(/,/g, "")));'
       + ' return { count: rows.length, total: round(sum(amounts), 2), bad: amounts.filter(n => isNaN(n)).length };',
@@ -899,61 +899,61 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(res.result).toEqual({ count: 2, total: 1734.56, bad: 0 })
   })
 
-  it('unescapes doubled quotes and keeps a lone closing quote literal', () => {
+  it('unescapes doubled quotes and keeps a lone closing quote literal', async () => {
     const dir = makeTemp()
     csvFile(dir, 'quotes.csv', 'id,label\n1,"He said ""hi"" twice"\n2,"tail: """\n')
-    expect(readCsv(dir, 'quotes.csv').result).toEqual([
+    expect((await readCsv(dir, 'quotes.csv')).result).toEqual([
       { id: '1', label: 'He said "hi" twice' },
       { id: '2', label: 'tail: "' },
     ])
   })
 
-  it('composes embedded newlines, quoted commas and doubled quotes inside one cell', () => {
+  it('composes embedded newlines, quoted commas and doubled quotes inside one cell', async () => {
     const dir = makeTemp()
     csvFile(dir, 'mixed.csv', 'k,v\n1,"a, b\nc ""d""\ne"\n2,"plain"\n')
-    expect(readCsv(dir, 'mixed.csv').result).toEqual([
+    expect((await readCsv(dir, 'mixed.csv')).result).toEqual([
       { k: '1', v: 'a, b\nc "d"\ne' },
       { k: '2', v: 'plain' },
     ])
   })
 
-  it('still tolerates CR-only line endings, blank lines and a trailing newline', () => {
+  it('still tolerates CR-only line endings, blank lines and a trailing newline', async () => {
     const dir = makeTemp()
     csvFile(dir, 'cr.csv', 'a,b\r1,2\r3,4\r')
-    expect(readCsv(dir, 'cr.csv').result).toEqual([{ a: '1', b: '2' }, { a: '3', b: '4' }])
+    expect((await readCsv(dir, 'cr.csv')).result).toEqual([{ a: '1', b: '2' }, { a: '3', b: '4' }])
 
     csvFile(dir, 'blank.csv', 'a,b\n\n1,2\n\n3,4\n\n')
-    expect(readCsv(dir, 'blank.csv').result).toEqual([{ a: '1', b: '2' }, { a: '3', b: '4' }])
+    expect((await readCsv(dir, 'blank.csv')).result).toEqual([{ a: '1', b: '2' }, { a: '3', b: '4' }])
   })
 
-  it('trims unquoted cells while keeping quoted whitespace and a quoted empty cell', () => {
+  it('trims unquoted cells while keeping quoted whitespace and a quoted empty cell', async () => {
     const dir = makeTemp()
     csvFile(dir, 'pad.csv', 'a, b ,c\n x ," y ",""\n')
-    expect(readCsv(dir, 'pad.csv').result).toEqual([{ a: 'x', b: ' y ', c: '' }])
+    expect((await readCsv(dir, 'pad.csv')).result).toEqual([{ a: 'x', b: ' y ', c: '' }])
   })
 
-  it('keeps the existing return shape for empty, header-only and one-row files', () => {
+  it('keeps the existing return shape for empty, header-only and one-row files', async () => {
     const dir = makeTemp()
     csvFile(dir, 'empty.csv', '')
     csvFile(dir, 'header.csv', 'a,b\n')
     csvFile(dir, 'one-row.csv', 'a,b\n1,2')
 
-    expect(readCsv(dir, 'empty.csv').result).toEqual([])
-    expect(readCsv(dir, 'header.csv').result).toEqual([])
-    expect(readCsv(dir, 'one-row.csv').result).toEqual([{ a: '1', b: '2' }])
+    expect((await readCsv(dir, 'empty.csv')).result).toEqual([])
+    expect((await readCsv(dir, 'header.csv')).result).toEqual([])
+    expect((await readCsv(dir, 'one-row.csv')).result).toEqual([{ a: '1', b: '2' }])
   })
 
-  it('treats a quote inside an unquoted cell as literal data instead of a quoting toggle', () => {
+  it('treats a quote inside an unquoted cell as literal data instead of a quoting toggle', async () => {
     const dir = makeTemp()
     csvFile(dir, 'inch.csv', 'item,size\npipe,5" NPS\n')
-    expect(readCsv(dir, 'inch.csv').result).toEqual([{ item: 'pipe', size: '5" NPS' }])
+    expect((await readCsv(dir, 'inch.csv')).result).toEqual([{ item: 'pipe', size: '5" NPS' }])
   })
 
-  it('refuses an unterminated quoted field instead of silently truncating the rest of the file', () => {
+  it('refuses an unterminated quoted field instead of silently truncating the rest of the file', async () => {
     const dir = makeTemp()
     csvFile(dir, 'broken.csv', 'name,note\nAlice,"never closed\nBob,ok\n')
 
-    const res = readCsv(dir, 'broken.csv')
+    const res = await readCsv(dir, 'broken.csv')
     expect(res.ok).toBe(false)
     expect(res.error).toContain('unterminated quoted field')
   })
@@ -968,27 +968,27 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     }
     process.on('unhandledRejection', onUnhandled)
     try {
-      const direct = runOfflineCalc('Promise.reject("boom"); return 1', [dir], dir)
+      const direct = await runOfflineCalc('Promise.reject("boom"); return 1', [dir], dir)
       expect(direct.ok).toBe(false)
       expect(direct.error).toContain('boom')
 
-      const asyncThrow = runOfflineCalc('(async () => { throw new Error("async-fail") })(); return 2', [dir], dir)
+      const asyncThrow = await runOfflineCalc('(async () => { throw new Error("async-fail") })(); return 2', [dir], dir)
       expect(asyncThrow.ok).toBe(false)
       expect(asyncThrow.error).toContain('async-fail')
 
-      const returnedAsyncThrow = runOfflineCalc('return (async () => { throw "ret-async" })()', [dir], dir)
+      const returnedAsyncThrow = await runOfflineCalc('return (async () => { throw "ret-async" })()', [dir], dir)
       expect(returnedAsyncThrow.ok).toBe(false)
       expect(returnedAsyncThrow.error).toContain('ret-async')
 
-      const chained = runOfflineCalc('Promise.resolve().then(() => Promise.reject("micro")); return 3', [dir], dir)
+      const chained = await runOfflineCalc('Promise.resolve().then(() => Promise.reject("micro")); return 3', [dir], dir)
       expect(chained.ok).toBe(false)
       expect(chained.error).toContain('micro')
 
-      const getterReason = runOfflineCalc('Promise.reject({ get message() { while (true) {} } }); return 4', [dir], dir, { timeoutMs: 250 })
+      const getterReason = await runOfflineCalc('Promise.reject({ get message() { while (true) {} } }); return 4', [dir], dir, { timeoutMs: 250 })
       expect(getterReason.ok).toBe(false)
       expect(getterReason.error).toBeTruthy()
 
-      const afterRead = runOfflineCalc('const t = readText("sample.txt"); Promise.reject("after-read"); return t', [dir], dir)
+      const afterRead = await runOfflineCalc('const t = readText("sample.txt"); Promise.reject("after-read"); return t', [dir], dir)
       expect(afterRead.ok).toBe(false)
       expect(afterRead.error).toContain('after-read')
       expect(afterRead.filesRead).toHaveLength(1)
@@ -1001,21 +1001,21 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     }
   })
 
-  it('allows handled promise rejections and preserves normal readText/readCsv arithmetic', () => {
+  it('allows handled promise rejections and preserves normal readText/readCsv arithmetic', async () => {
     const dir = makeTemp()
     writeFileSync(join(dir, 'nums.csv'), 'a,b\n10,20\n30,40\n', 'utf8')
 
-    const handled = runOfflineCalc('Promise.reject("ignored").catch(() => {}); return 42', [dir], dir)
+    const handled = await runOfflineCalc('Promise.reject("ignored").catch(() => {}); return 42', [dir], dir)
     expect(handled).toEqual({ ok: true, result: 42, filesRead: [] })
 
-    const deferredCatch = runOfflineCalc(
+    const deferredCatch = await runOfflineCalc(
       'const p = Promise.reject("later"); Promise.resolve().then(() => p.catch(() => {})); return 7',
       [dir],
       dir,
     )
     expect(deferredCatch).toEqual({ ok: true, result: 7, filesRead: [] })
 
-    const csvCalc = runOfflineCalc(
+    const csvCalc = await runOfflineCalc(
       'const rows = readCsv("nums.csv"); return round(sum(rows.map(r => Number(r.a) + Number(r.b))), 2)',
       [dir],
       dir,
@@ -1026,7 +1026,56 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(csvCalc.filesRead[0]?.endsWith('/nums.csv')).toBe(true)
   })
 
-  it('enforces BUG-620 confidentialRead/trifecta hard guards, BUG-627 companion MCP arg scoping, and BUG-622 calc KB & filesRead containment', () => {
+  it('isolates cross-realm errors, keeps the main loop unblocked, and honors AbortSignal', async () => {
+    const dir = makeTemp()
+    writeFileSync(join(dir, 'x.txt'), '42', 'utf8')
+
+    // 1. Read-helper failures (including at deep stack depth) must throw only a severed VM-realm error.
+    const helperError = await runOfflineCalc(`
+      let ctorType = 'missing';
+      let depthErrorCtorType = 'ok';
+      try { readText(''); } catch (err) { ctorType = typeof err.constructor; }
+      function recurse() {
+        try { return recurse(); } catch (_e) {
+          try { readText('missing-depth.txt'); } catch (err2) { depthErrorCtorType = typeof err2.constructor; }
+          return depthErrorCtorType;
+        }
+      }
+      return { ctorType, depthErrorCtorType: recurse() };
+    `, [dir], dir, { timeoutMs: 1_500 })
+    expect(helperError.ok).toBe(true)
+    expect(helperError.result).toEqual({ ctorType: 'undefined', depthErrorCtorType: 'undefined' })
+
+    // 2. Long calculation must NOT block the main event loop (20ms timer fires promptly).
+    const t0 = Date.now()
+    let timerElapsed = -1
+    const timerPromise = new Promise<void>((resolveTimer) => {
+      setTimeout(() => {
+        timerElapsed = Date.now() - t0
+        resolveTimer()
+      }, 20)
+    })
+    const calcPromise = runOfflineCalc('while (true) {}', [dir], dir, { timeoutMs: 400 })
+    await timerPromise
+    expect(timerElapsed).toBeLessThan(150)
+    const timedOut = await calcPromise
+    expect(timedOut.ok).toBe(false)
+
+    // 4. AbortSignal cancels an in-flight runaway calculation promptly.
+    const abortController = new AbortController()
+    const abortStart = Date.now()
+    setTimeout(() => { abortController.abort() }, 50)
+    const aborted = await runOfflineCalc('while (true) {}', [dir], dir, {
+      timeoutMs: 2_000,
+      signal: abortController.signal,
+    })
+    const abortElapsed = Date.now() - abortStart
+    expect(aborted.ok).toBe(false)
+    expect(aborted.error).toContain('aborted')
+    expect(abortElapsed).toBeLessThan(1_000)
+  })
+
+  it('enforces BUG-620 confidentialRead/trifecta hard guards, BUG-627 companion MCP arg scoping, and BUG-622 calc KB & filesRead containment', async () => {
     const env = buildSandboxEnv()
     const toolPolicy = compileToolPolicySnapshot({
       companionSources: [{
@@ -1102,7 +1151,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     writeFileSync(join(kbConfDir, 'plan.txt'), 'BOARD_SECRET=999', 'utf8')
     writeFileSync(join(kbPublicDir, 'faq.txt'), '42', 'utf8')
 
-    const deniedConfKb = runOfflineCalc(
+    const deniedConfKb = await runOfflineCalc(
       `return readText(${JSON.stringify(join(kbConfDir, 'plan.txt'))})`,
       [join(env.dataDir, 'shared')],
       env.deskDir,
@@ -1111,7 +1160,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(deniedConfKb.ok).toBe(false)
     expect(deniedConfKb.error).toContain('confidential knowledge')
 
-    const deniedCustomPath = runOfflineCalc(
+    const deniedCustomPath = await runOfflineCalc(
       `return readText(${JSON.stringify(join(kbPublicDir, 'faq.txt'))})`,
       [join(env.dataDir, 'shared')],
       env.deskDir,
@@ -1124,7 +1173,7 @@ describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () 
     expect(deniedCustomPath.ok).toBe(false)
     expect(deniedCustomPath.error).toContain('custom guard refusal')
 
-    const failAfterRead = runOfflineCalc(
+    const failAfterRead = await runOfflineCalc(
       `const x = readText(${JSON.stringify(join(kbPublicDir, 'faq.txt'))}); throw new Error("boom:" + x);`,
       [join(env.dataDir, 'shared')],
       env.deskDir,

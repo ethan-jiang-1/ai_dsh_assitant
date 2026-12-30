@@ -5,7 +5,7 @@
 
 ## 一、工具 × 三档天花板 × Lite-IFC 策略矩阵
 
-真源：[`tool-catalog.ts`](../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts)（`TOOL_CATALOG` 共 45 项，含 11 个宿主自带工具；由 `capabilities.ts` / `guard.ts` / `budget.ts` / `write-approver.ts` / `ifc-hooks.ts` / Gate 4 共同消费）。
+真源：[`tool-catalog.ts`](../../packages/dsh-smart-assistant/src/core/ifc/tool-catalog.ts)（`TOOL_CATALOG` 共 46 项，含 11 个宿主自带工具；由 `capabilities.ts` / `guard.ts` / `budget.ts` / `write-approver.ts` / `ifc-hooks.ts` / Gate 4 共同消费）。
 
 | 工具 | 层级 | 适用档位 | `disableNativeTools` 可禁 | 策略标签 | 可用条件与守卫摘要 |
 |---|---|---|---:|---|---|
@@ -24,17 +24,13 @@
 | `edit` | `native-common` | `general` / `external` / `sealed` | yes | `write` | All tiers when fsMode=read-write (hidden when fsMode=read-only). Fenced by checkHardGuardSync + 5-condition WriteApprover + TurnWriteBudget |
 | `glob` | `native-common` | `general` / `external` / `sealed` | yes | `read`, `recursive-search` | All tiers (inherited from tool-fs-search). Reverse-containment checked against confidential roots and secret subtrees |
 | `grep` | `native-common` | `general` / `external` / `sealed` | yes | `read`, `recursive-search` | All tiers (inherited from tool-fs-search). Reverse-containment checked against confidential roots and secret subtrees |
-| `interrupt_agent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Interrupts active child subagent |
-| `list_agents` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Lists spawned child agents |
 | `list_subagent_models` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent in every preset). Read-only metadata helper |
 | `present` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (inherited from tool-present). Deliverable presentation helper (respects file path checks) |
 | `read` | `native-common` | `general` / `external` / `sealed` | yes | `read` | All tiers (inherited from global tool-fs). Blocked from credential/home/control-plane secrets; marks confidential/untrusted taint |
 | `read_image` | `native-common` | `general` / `external` / `sealed` | yes | `read` | All tiers (when provider supports vision & tool not denied). Subject to path containment and confidential/untrusted read taint tracking |
-| `send_message` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Continues existing subagent within same session hierarchy |
 | `skill` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (scoped by per-seat SkillProvider). Loads curated/seat skills matching tiers, requires-tools, and seat allowlist |
 | `subagent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (maxDepth-limited; no agentPreset/allowedAgentPresets escalation). Inherits parent tier & session taint; cannot cross physical isolation tiers |
 | `todo_write` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (inherited from tool-todo). Per-session scratch checklist only |
-| `wait_agent` | `native-common` | `general` / `external` / `sealed` | yes | — | All tiers (mounted by tool-subagent-control in every preset). Waits for spawned child agent completion |
 | `write` | `native-common` | `general` / `external` / `sealed` | yes | `write` | All tiers when fsMode=read-write (hidden when fsMode=read-only). Fenced by checkHardGuardSync + 5-condition WriteApprover + TurnWriteBudget |
 | `ask_user_question` | `native-tier` | `general` | yes | — | cabinet-general only (preset plugin tool-ask-user). Native structured clarification chip card for principal decision |
 | `schedule_create` | `native-tier` | `general` | yes | — | cabinet-general only (preset plugin tool-schedule). Creates DSH schedule job on cabinet-general |
@@ -49,9 +45,14 @@
 | `bash` | `forbidden-runtime` | *(disabled / guarded)* | no | `shell` | Forbidden on cabinet presets (shell stripped by all 3 tiers & headless). Hard-denied by checkHardGuardSync if injected via ambient overlay/plugin |
 | `browser_click` | `forbidden-runtime` | *(disabled / guarded)* | no | `external-web` | Disabled across shipped presets (optional Web browser plugin). Blocked on confidentialRead or disallowed URL/outbound target |
 | `browser_navigate` | `forbidden-runtime` | *(disabled / guarded)* | no | `external-web` | Disabled across shipped presets (optional Web browser plugin). Only https/http/about:blank allowed; blocks file:/javascript:/view-source & private IPs |
+| `interrupt_agent` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync |
+| `list_agents` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed to prevent cross-tier discovery). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync |
 | `pwsh` | `forbidden-runtime` | *(disabled / guarded)* | no | `shell` | Forbidden on cabinet presets (shell stripped by all 3 tiers & headless). Hard-denied by checkHardGuardSync if injected via ambient overlay/plugin |
 | `run_workflow` | `forbidden-runtime` | *(disabled / guarded)* | no | `workflow` | Forbidden across cabinet tiers (tool-workflow disabled). Hard-denied on external/sealed or confidentialRead/untrusted combinations |
+| `send_message` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed to close cross-tier messaging bypass). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync; delegate via cabinet_ask instead |
+| `session_send_message` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-session-control cross-session messaging disabled). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync; delegate via cabinet_ask instead |
 | `shell` | `forbidden-runtime` | *(disabled / guarded)* | no | `shell` | Forbidden on cabinet presets. Hard-denied by checkHardGuardSync on confidentialRead or unsafe state |
+| `wait_agent` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync |
 | `workflow` | `forbidden-runtime` | *(disabled / guarded)* | no | `workflow` | Forbidden across cabinet tiers (tool-workflow disabled). Hard-denied on external/sealed or confidentialRead/untrusted combinations |
 | `mcp__playwright-mcp__browser_run_code_unsafe` | `unsafe-mcp` | *(disabled / guarded)* | no | `unsafe-mcp` | Unconditionally forbidden (arbitrary host code execution). Unconditionally blocked by checkHardGuardSync |
 
@@ -59,9 +60,9 @@
 
 | 档位 | `RESTRICTABLE_NATIVE_TOOLS_BY_TIER` 数量 | Gate 4 禁止原生插件（`@deepseek-ai/<slug>`） |
 |---|---:|---|
-| `cabinet-general` | 21 | 无（仅禁通用 `tool-subagent.agentPreset`） |
-| `cabinet-external` | 18 | `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-jobs`, `dsh-tool-workflow`, `dsh-tool-agent-team`, `dsh-plan-mode`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-command-compact`, `dsh-tool-ask-user`, `dsh-tool-schedule` |
-| `cabinet-sealed` | 16 | `dsh-tool-web`, `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-jobs`, `dsh-tool-workflow`, `dsh-tool-agent-team`, `dsh-plan-mode`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-command-compact`, `dsh-tool-ask-user`, `dsh-tool-schedule` |
+| `cabinet-general` | 17 | 无（仅禁通用 `tool-subagent.agentPreset`） |
+| `cabinet-external` | 14 | `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-jobs`, `dsh-tool-workflow`, `dsh-tool-agent-team`, `dsh-tool-subagent-control`, `dsh-tool-session-control`, `dsh-plan-mode`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-command-compact`, `dsh-tool-ask-user`, `dsh-tool-schedule` |
+| `cabinet-sealed` | 12 | `dsh-tool-web`, `dsh-tool-bash`, `dsh-tool-pwsh`, `dsh-tool-jobs`, `dsh-tool-workflow`, `dsh-tool-agent-team`, `dsh-tool-subagent-control`, `dsh-tool-session-control`, `dsh-plan-mode`, `dsh-tool-session-query`, `dsh-browser-use`, `dsh-tool-goal`, `dsh-command-goal`, `dsh-command-compact`, `dsh-tool-ask-user`, `dsh-tool-schedule` |
 
 ## 二、模型可见 Prompt 组装面与 Schema `[metadata-only / not injected]` 口径
 
@@ -85,7 +86,7 @@
 
 - `package.json` `dsh.bundle.patch` 有序序列：`patches/cabinet-core.patch.yml` → `patches/executive-shell.patch.yml`
 - `patches/cabinet-core.patch.yml` 插入节点（`- insert:`）：`cabinet-host`, `cabinet-roster`, `time-context`, `preset-cabinet-general`, `preset-cabinet-external`, `preset-cabinet-sealed`
-- `headless.patch.yml` 禁用节点（13）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-workflow`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`, `tool-plugin-manager`
+- `headless.patch.yml` 禁用节点（14）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-subagent-control`, `tool-workflow`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`, `tool-plugin-manager`
 - 11 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `action-cards`, `client-ui-action-cards`, `creation-recommendations`, `client-ui-creation-recommendations`, `plugin-recommendations`, `client-ui-plugin-recommendations`（外加 Gate 3 保护的 `ui-sidebar`）。
 
 | Vendor 行 ID | 归属 Patch 层 | `power-user.overlay.yml` | 覆写动作 | 理由（同步自 `docs/contracts/product.md`） |
@@ -217,6 +218,10 @@
 | `builtin-deny-terminal` | `terminal_*` | — | *(none / hard deny)* | — | `deny` | Global redline: terminal tools are forbidden on all cabinet tiers. |
 | `builtin-deny-workflow` | `workflow` | — | *(none / hard deny)* | — | `deny` | Global redline: workflow scripting is forbidden across cabinet tiers. |
 | `builtin-deny-run-workflow` | `run_workflow` | — | *(none / hard deny)* | — | `deny` | Global redline: run_workflow scripting is forbidden across cabinet tiers. |
+| `builtin-deny-send-message` | `send_message` | — | *(none / hard deny)* | — | `deny` | Global redline: tool-subagent-control send_message is forbidden to block cross-tier messaging bypasses. |
+| `builtin-deny-list-agents` | `list_agents` | — | *(none / hard deny)* | — | `deny` | Global redline: tool-subagent-control list_agents is forbidden to prevent cross-tier agent discovery. |
+| `builtin-deny-wait-agent` | `wait_agent` | — | *(none / hard deny)* | — | `deny` | Global redline: tool-subagent-control wait_agent is forbidden across cabinet tiers. |
+| `builtin-deny-interrupt-agent` | `interrupt_agent` | — | *(none / hard deny)* | — | `deny` | Global redline: tool-subagent-control interrupt_agent is forbidden across cabinet tiers. |
 | `builtin-playwright-mcp` | `mcp__playwright-mcp__*` | `playwright-mcp` | `general` / `external` | `producesUntrusted` | `read` | Official Playwright MCP browser tools produce untrusted web taint and stay excluded from cabinet-sealed. |
 | `builtin-web-search` | `web_search` | — | `external` | `producesUntrusted` | `read` | Public web search produces untrusted taint and is restricted to cabinet-external. |
 | `builtin-web-fetch` | `web_fetch` | — | `external` | `producesUntrusted` | `read` | Public web fetch produces untrusted taint and is restricted to cabinet-external. |

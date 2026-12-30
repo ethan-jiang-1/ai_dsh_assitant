@@ -43,7 +43,10 @@ describe('host process with fail-loud unhandledRejection guard survives cabinet_
         "Promise.resolve().then(() => Promise.reject('late')); return 1",
         'Promise.reject({ get message() { while (true) {} } }); return 1',
       ];
-      const results = payloads.map((code) => runOfflineCalc(code, [${JSON.stringify(dir)}], ${JSON.stringify(dir)}, { timeoutMs: 250 }));
+      const results = [];
+      for (const code of payloads) {
+        results.push(await runOfflineCalc(code, [${JSON.stringify(dir)}], ${JSON.stringify(dir)}, { timeoutMs: 250 }));
+      }
       setTimeout(() => {
         console.log(JSON.stringify({ survived: true, results }));
       }, 40);
@@ -63,5 +66,63 @@ describe('host process with fail-loud unhandledRejection guard survives cabinet_
       expect(res.ok).toBe(false)
       expect(res.error).toBeTruthy()
     }
+  })
+
+  it('terminates runaway heap allocations via Worker resourceLimits (ERR_WORKER_OUT_OF_MEMORY) without crashing host', () => {
+    const dir = workspace()
+    const coreEntry = resolve(process.cwd(), 'packages/dsh-smart-assistant/src/core/index.ts')
+    const script = `
+      import { runOfflineCalc } from ${JSON.stringify(coreEntry)};
+      const res = await runOfflineCalc(
+        "const chunks = []; while (true) chunks.push('x'.repeat(1024 * 1024));",
+        [${JSON.stringify(dir)}],
+        ${JSON.stringify(dir)},
+        { timeoutMs: 8_000 },
+      );
+      console.log(JSON.stringify(res));
+    `
+    const run = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', script],
+      {
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: { ...process.env, NODE_OPTIONS: '' },
+      },
+    )
+    expect(run.status, `stderr=${run.stderr} stdout=${run.stdout}`).toBe(0)
+    const res = JSON.parse(run.stdout.trim()) as { ok: boolean; error?: string }
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/memory|heap|out of memory/i)
+  })
+
+  it('still terminates runaway heap allocations when inherited NODE_OPTIONS --max-old-space-size overrides Worker resourceLimits', () => {
+    const dir = workspace()
+    const coreEntry = resolve(process.cwd(), 'packages/dsh-smart-assistant/src/core/index.ts')
+    const script = `
+      import { runOfflineCalc } from ${JSON.stringify(coreEntry)};
+      const start = Date.now();
+      const res = await runOfflineCalc(
+        "const chunks = []; while (true) chunks.push('x'.repeat(1024 * 1024));",
+        [${JSON.stringify(dir)}],
+        ${JSON.stringify(dir)},
+        { timeoutMs: 8_000 },
+      );
+      console.log(JSON.stringify({ ...res, elapsedMs: Date.now() - start }));
+    `
+    const run = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', script],
+      {
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=8192' },
+      },
+    )
+    expect(run.status, `stderr=${run.stderr} stdout=${run.stdout}`).toBe(0)
+    const res = JSON.parse(run.stdout.trim()) as { ok: boolean; error?: string; elapsedMs: number }
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/memory|heap|out of memory/i)
+    expect(res.elapsedMs).toBeLessThan(7_000)
   })
 })

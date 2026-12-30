@@ -30,6 +30,7 @@ import {
 import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { corrupt, describeFailure, ok, readValueOrAbsent, readValueOrUndefined, type ReadResult } from '../safety/result.ts'
 import {
+  classifyBlueprintPackPath,
   compilePackDirectory,
   loadEffectiveCabinetManifest,
   loadHomePackManifest,
@@ -625,7 +626,7 @@ export function importSeatPackage(options: {
   })
 }
 
-function collectPackFiles(packDir: string): ReadonlyMap<string, Buffer> {
+function collectPackFiles(packDir: string, declaredSeatIds?: ReadonlySet<string>): ReadonlyMap<string, Buffer> {
   const files = new Map<string, Buffer>()
   const opened = SafeBoundaryFs.open({ root: packDir, label: 'pack directory' })
   if (opened.kind !== 'ok') throw new Error(describeFailure(opened) ?? `cannot open pack directory ${packDir}`)
@@ -635,13 +636,18 @@ function collectPackFiles(packDir: string): ReadonlyMap<string, Buffer> {
     if (listed.kind !== 'ok') throw new Error(describeFailure(listed) ?? `cannot list pack directory ${packDir}`)
     for (const entry of [...listed.value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const relPath = rel === undefined ? entry.name : `${rel}/${entry.name}`
+      if (entry.kind === 'symlink') throw new Error(`refused symlink "${relPath}" in blueprint pack "${packDir}"`)
+      if (entry.kind === 'other') continue
       if (relPath === 'desk' || relPath.startsWith('desk/')) continue
-      if (entry.kind === 'symlink' || entry.kind === 'other') continue
       const child = asRelativePath(relPath)
-      if (child.kind !== 'ok') continue
+      if (child.kind !== 'ok') throw new Error(child.reason)
       if (entry.kind === 'directory') {
         walk(child.value)
       } else {
+        const verdict = classifyBlueprintPackPath(relPath, declaredSeatIds)
+        if (!verdict.allowed) {
+          throw new Error(`refused disallowed blueprint pack file "${relPath}": ${verdict.reason}`)
+        }
         const buf = fs.readBytes(child.value)
         if (buf.kind !== 'ok') throw new Error(describeFailure(buf) ?? `cannot read pack file ${relPath}`)
         files.set(relPath, buf.value)
@@ -693,7 +699,7 @@ export function planPackUpgrade(options: {
   let activeSeatIds: Set<string> | undefined
   if (manifestLoaded.kind === 'ok') activeSeatIds = new Set(manifestLoaded.value.seats.map(s => s.id))
 
-  const upstreamFiles = collectPackFiles(packDir)
+  const upstreamFiles = collectPackFiles(packDir, new Set(compiled.value.pack.seats))
   // BUG-813: remember which seats the lock has previously seeded. Only those can be
   // "deleted by user"; a seat absent from the manifest but never locked is a brand-new
   // upstream seat and its files are `add`.

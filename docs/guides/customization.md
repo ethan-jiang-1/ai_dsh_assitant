@@ -13,8 +13,7 @@ packages/dsh-smart-assistant/packs/executive-cabinet/
 ├── desk/README.md              # 干净工作台初始说明
 ├── shared/
 │   ├── MEMORY.md               # 跨席共识模板
-│   ├── commitments.md          # 承诺账本模板
-│   └── conflicts.json          # 冲突冻结队列初始态
+│   └── commitments.md          # 承诺账本模板
 └── advisors/
     └── <seat-id>/              # 单幕僚自包含目录
         ├── seat.yaml           # 身份、路由契约（whenToConsult / cannotHandle）、安全档位、技能、专属例程

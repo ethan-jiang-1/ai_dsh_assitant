@@ -10,6 +10,7 @@
 import { join, relative, resolve } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
 import {
+  classifyBlueprintPackPath,
   compilePackDirectory,
   PACK_LOCK_FILE,
   PACK_MANIFEST_FILE,
@@ -109,6 +110,33 @@ function seatIdForRelPath(relKey: string): string | undefined {
   return match?.[1]
 }
 
+function assertSeedPathAllowed(relKey: string, isPack: boolean, declaredSeatIds?: ReadonlySet<string>): void {
+  const normalized = relKey.replaceAll('\\', '/')
+  if (isPack) {
+    const verdict = classifyBlueprintPackPath(normalized, declaredSeatIds)
+    if (!verdict.allowed) {
+      throw new Error(`bootstrapCabinetHome: refused disallowed blueprint pack file "${normalized}": ${verdict.reason}`)
+    }
+    return
+  }
+  const lower = normalized.toLowerCase()
+  if (
+    lower === CABINET_MANIFEST_FILE.toLowerCase()
+    || lower === PACK_MANIFEST_FILE.toLowerCase()
+    || lower === 'tool-policies.yaml'
+    || lower === PACK_LOCK_FILE.toLowerCase()
+    || lower === 'dispatches.json'
+    || lower === 'audit'
+    || lower.startsWith('audit/')
+    || lower.startsWith('shared/dream/')
+    || lower.startsWith('shared/confidential/')
+    || /^shared\/[^/]+\.json$/u.test(lower)
+    || /^advisors\/[^/]+\/seat\.yaml$/u.test(lower)
+  ) {
+    throw new Error(`bootstrapCabinetHome: refused control-plane file "${normalized}" in seed directory`)
+  }
+}
+
 interface SeedState {
   readonly created: string[]
   readonly skipped: string[]
@@ -117,6 +145,8 @@ interface SeedState {
   readonly existingSeatIds?: ReadonlySet<string>
   /** BUG-813: seats the lock has previously seeded (snapshot before this pass mutates the lock). */
   readonly lockedSeatIds: ReadonlySet<string>
+  readonly isPack: boolean
+  readonly declaredSeatIds: ReadonlySet<string> | undefined
   lockDirty: boolean
 }
 
@@ -195,6 +225,10 @@ function copyTreeWithLock(
     const dstPath = join(dstDir, entry.name)
     const childRel = asRelativePath(dstRel === undefined ? entry.name : `${dstRel}/${entry.name}`)
     if (entry.kind === 'symlink') {
+      if (state.isPack) {
+        const relKey = relative(keyRootDir, srcPath).replaceAll('\\', '/')
+        throw new Error(`bootstrapCabinetHome: refused symlink "${relKey}" in blueprint pack`)
+      }
       state.skipped.push(dstPath)
       continue
     }
@@ -204,6 +238,7 @@ function copyTreeWithLock(
       copyTreeWithLock(state, srcPath, dstBoundary, childRel.value, dstPath, keyRootDir)
     } else {
       const relKey = relative(keyRootDir, srcPath).replaceAll('\\', '/')
+      assertSeedPathAllowed(relKey, state.isPack, state.declaredSeatIds)
       const srcRel = asRelativePath(entry.name)
       if (srcRel.kind !== 'ok') throw new Error(srcRel.reason)
       const buf = opened.value.readBytes(srcRel.value)
@@ -261,9 +296,13 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
     const packManifestRel = asRelativePath(PACK_MANIFEST_FILE)
     const hasPackYaml = packManifestRel.kind === 'ok' && seedFs.statEntry(packManifestRel.value).kind === 'ok'
     const compiled = hasPackYaml ? compilePackDirectory(seedRoot) : undefined
-    if (compiled !== undefined && compiled.kind !== 'ok') {
-      const detail = compiled.kind === 'corrupt' ? compiled.reason : compiled.kind
-      throw new Error(`bootstrapCabinetHome: invalid pack at "${seedRoot}": ${detail}`)
+    let declaredSeatIds: ReadonlySet<string> | undefined
+    if (compiled !== undefined) {
+      if (compiled.kind !== 'ok') {
+        const detail = compiled.kind === 'corrupt' ? compiled.reason : compiled.kind
+        throw new Error(`bootstrapCabinetHome: invalid pack at "${seedRoot}": ${detail}`)
+      }
+      declaredSeatIds = new Set(compiled.value.pack.seats)
     }
     const manifestRel = asRelativePath(CABINET_MANIFEST_FILE)
     const hasManifest = manifestRel.kind === 'ok' && dataBoundary.statEntry(manifestRel.value).kind === 'ok'
@@ -295,6 +334,8 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
           .map(key => seatIdForRelPath(key))
           .filter((id): id is string => id !== undefined),
       ),
+      isPack: compiled?.kind === 'ok',
+      declaredSeatIds,
       lockDirty: !lockExisted,
     }
 
@@ -307,6 +348,9 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       const dstRel = asRelativePath(entry.name)
       if (dstRel.kind !== 'ok') throw new Error(dstRel.reason)
       if (entry.kind === 'symlink') {
+        if (state.isPack) {
+          throw new Error(`bootstrapCabinetHome: refused symlink "${entry.name}" in blueprint pack`)
+        }
         skipped.push(dstPath)
         continue
       }
@@ -314,6 +358,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       if (entry.kind === 'directory') {
         copyTreeWithLock(state, srcPath, dataBoundary, dstRel.value, dstPath, seedRoot)
       } else {
+        assertSeedPathAllowed(entry.name, state.isPack, state.declaredSeatIds)
         const srcRel = asRelativePath(entry.name)
         if (srcRel.kind !== 'ok') throw new Error(srcRel.reason)
         const buf = seedFs.readBytes(srcRel.value)

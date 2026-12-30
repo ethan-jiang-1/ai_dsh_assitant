@@ -211,6 +211,7 @@ export interface ExternalRootBoundaries {
   readonly userHome?: string
   readonly dshHome?: string
   readonly dataDir?: string
+  readonly packageDir?: string
 }
 
 function normalizeForCompare(value: string): string {

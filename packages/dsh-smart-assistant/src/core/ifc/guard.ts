@@ -42,6 +42,7 @@ import {
   MCP_RESOURCE_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
   SHELL_TOOLS,
+  SUBAGENT_CONTROL_TOOLS,
   UNSAFE_MCP_TOOLS,
   VERIFY_TOOLS,
   WORKFLOW_TOOLS,
@@ -272,6 +273,15 @@ export function checkHardGuardSync(
       reason: `浏览器高危代码执行工具 ${toolName} 已被默认策略硬拒绝。`,
       impact: '已阻止在浏览器宿主上下文执行任意未受控脚本。',
       howToFix: '改用标准导航/读取工具，或先由主人评估并在本地受控工具中处理。',
+    })
+  }
+
+  // 2a. Unconditionally block subagent-control tools to prevent cross-tier messaging/listing bypasses.
+  if (SUBAGENT_CONTROL_TOOLS.has(toolName)) {
+    return formatThreePartRefusal({
+      reason: `跨会话子代理控制工具 ${toolName} 已在安全策略层全局禁用。`,
+      impact: '已阻断绕过 cabinet_ask Lite-IFC 审批门的跨档通信与代理枚举信道。',
+      howToFix: '如需委派或联系专席，请通过受污点与审批门控管的 cabinet_ask 发起单跳请托。',
     })
   }
 

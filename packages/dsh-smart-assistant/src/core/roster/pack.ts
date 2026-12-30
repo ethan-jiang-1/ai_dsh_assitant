@@ -14,7 +14,7 @@ import { BOUND_ONLY_HOST_TOOLS } from '../ifc/tool-catalog.ts'
 import type { ExternalRootBoundaries } from '../ifc/paths.ts'
 import { SafeBoundaryFs, ensureWorkspaceDirectory, statAbsolutePathNoFollow } from '../safety/fs.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
-import { asRelativePath } from '../safety/paths.ts'
+import { asRelativePath, type RelativePath } from '../safety/paths.ts'
 import { corrupt, describeFailure, ok, readValueOrAbsent, readValueOrUndefined, type ReadResult } from '../safety/result.ts'
 import {
   effectiveToolSetForSeat,
@@ -528,6 +528,57 @@ export function parseAndValidateSeatYaml(
   return ok({ seat: validated.value, routines })
 }
 
+const PACK_ALLOWED_ROOT_FILES = new Set([PACK_MANIFEST_FILE, 'USER.md'])
+const PACK_ALLOWED_SHARED_FILES = new Set(['MEMORY.md', 'commitments.md'])
+
+/**
+ * Single-source allowlist predicate for distributable blueprint pack files.
+ * Shared across `compilePackDirectory`, `bootstrapCabinetHome`, and `planPackUpgrade`.
+ */
+export function classifyBlueprintPackPath(
+  rawRelPath: string,
+  declaredSeatIds?: ReadonlySet<string>,
+): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
+  if (rawRelPath === '' || rawRelPath.includes('\0')) {
+    return { allowed: false, reason: `invalid pack path "${rawRelPath}"` }
+  }
+  const normalized = rawRelPath.replaceAll('\\', '/')
+  if (normalized.startsWith('/') || normalized.endsWith('/') || /^[A-Za-z]:\//u.test(normalized)) {
+    return { allowed: false, reason: `pack path "${rawRelPath}" must be relative without leading/trailing slashes` }
+  }
+  const segments = normalized.split('/')
+  if (segments.some(seg => seg === '' || seg === '.' || seg === '..')) {
+    return { allowed: false, reason: `pack path "${rawRelPath}" contains invalid traversal or empty segments` }
+  }
+  const first = segments[0] ?? ''
+  if (segments.length === 1) {
+    if (PACK_ALLOWED_ROOT_FILES.has(first)) return { allowed: true }
+    return { allowed: false, reason: `file "${normalized}" is outside the blueprint pack allowlist` }
+  }
+  if (first === 'desk' || first === 'skills') {
+    return { allowed: true }
+  }
+  if (first === 'shared') {
+    const second = segments[1] ?? ''
+    if (segments.length === 2 && PACK_ALLOWED_SHARED_FILES.has(second)) return { allowed: true }
+    if (segments.length >= 3 && second === 'knowledge') return { allowed: true }
+    return { allowed: false, reason: `file "${normalized}" is forbidden in blueprint packs (shared/ allows only MEMORY.md, commitments.md, and knowledge/**)` }
+  }
+  if (first === 'advisors' && segments.length >= 3) {
+    const seatId = segments[1] ?? ''
+    if (!SEAT_ID_RE.test(seatId)) {
+      return { allowed: false, reason: `pack path "${normalized}" references invalid seat id "${seatId}"` }
+    }
+    if (declaredSeatIds !== undefined && !declaredSeatIds.has(seatId)) {
+      return { allowed: false, reason: `pack path "${normalized}" references undeclared seat "${seatId}"` }
+    }
+    // Any additional non-control-plane file under a declared advisor directory is allowed
+    // (upstream packs may ship new notes or assets for a seat).
+    return { allowed: true }
+  }
+  return { allowed: false, reason: `file "${normalized}" is outside the blueprint pack allowlist` }
+}
+
 /** Load and compile an explicit blueprint pack directory (`pack.yaml` + `advisors/<id>/seat.yaml`). */
 export function compilePackDirectory(packDir: string): ReadResult<CompiledCabinetPack> {
   const opened = SafeBoundaryFs.open({ root: packDir, label: 'cabinet blueprint pack' })
@@ -539,6 +590,29 @@ export function compilePackDirectory(packDir: string): ReadResult<CompiledCabine
   const packRes = parseAndValidatePackManifest(packRaw.value)
   if (packRes.kind !== 'ok') return packRes
   const pack = packRes.value
+
+  const declaredSeatIds = new Set(pack.seats)
+  const validatePackTree = (rel: RelativePath | undefined): string | undefined => {
+    const listed = rel === undefined ? opened.value.listEntries() : opened.value.listEntries(rel)
+    if (listed.kind !== 'ok') return describeFailure(listed) ?? `cannot list pack directory "${packDir}"`
+    for (const entry of [...listed.value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const relPath = rel === undefined ? entry.name : `${rel}/${entry.name}`
+      if (entry.kind === 'symlink') return `pack "${pack.id}" contains forbidden symlink "${relPath}"`
+      if (entry.kind === 'other') return `pack "${pack.id}" contains unsupported file entry "${relPath}"`
+      const childRel = asRelativePath(relPath)
+      if (childRel.kind !== 'ok') return `pack "${pack.id}" has invalid path "${relPath}"`
+      if (entry.kind === 'directory') {
+        const nested = validatePackTree(childRel.value)
+        if (nested !== undefined) return nested
+        continue
+      }
+      const verdict = classifyBlueprintPackPath(relPath, declaredSeatIds)
+      if (!verdict.allowed) return `pack "${pack.id}" rejected: ${verdict.reason}`
+    }
+    return undefined
+  }
+  const treeError = validatePackTree(undefined)
+  if (treeError !== undefined) return corrupt(treeError)
 
   const seats: SeatSpec[] = []
   const routines: RoutineSpec[] = []

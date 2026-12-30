@@ -26,7 +26,7 @@ import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool, type PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { makeToolExecution } from './helpers/execute-tool.ts'
-import { loadConflicts, readIfcAuditEntries, wrapUntrustedExternalContent } from '../../packages/dsh-smart-assistant/src/core/index.ts'
+import { checkHardGuardSync, compileToolPolicySnapshot, loadConflicts, readIfcAuditEntries, wrapUntrustedExternalContent } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { getOptionalCtxService } from '../../packages/dsh-smart-assistant/src/host/observability.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
@@ -2358,6 +2358,426 @@ describe('Round-7 Slice S2 host hooks (BUG-961, BUG-964)', () => {
     } finally {
       disposeTool()
       disposePolicy()
+    }
+  })
+
+  it('hard-denies send_message/list_agents even when tool-subagent-control is force-mounted in a custom overlay (B2-P0-1)', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      patchTransform: patches => patches.map(patch => ({
+        ...patch,
+        insert: (patch.insert ?? []).map((row) => {
+          if (row.id !== 'preset-cabinet-sealed' && row.id !== 'preset-cabinet-external' && row.id !== 'preset-cabinet-general') return row
+          const cfg = row.config as { plugins: Array<{ id?: string; name: string; config?: unknown }> }
+          return {
+            ...row,
+            config: {
+              ...cfg,
+              plugins: [
+                ...cfg.plugins,
+                { id: 'forced-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control' },
+              ],
+            },
+          }
+        }),
+      })),
+    })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    for (const preset of ['cabinet-general', 'cabinet-external', 'cabinet-sealed'] as const) {
+      const seat = manifest.seats.find(s => s.preset === preset)!
+      const agent = await harness.createAgent({
+        sessionId: `forced-ctl-${preset}`,
+        cwd: harness.deskDir,
+        presetId: preset,
+        seatId: seat.id,
+      })
+      for (const toolName of ['send_message', 'list_agents', 'wait_agent', 'interrupt_agent'] as const) {
+        const res = await executeSingleTool(harness.ctx, {
+          callId: ToolCallId(`forced-${preset}-${toolName}`),
+          name: toolName,
+          arguments: toolName === 'send_message'
+            ? { agent: 'finance', message: 'hi' }
+            : toolName === 'interrupt_agent'
+              ? { agent: 'finance' }
+              : {},
+          agent,
+          signal: new AbortController().signal,
+        })
+        expect(res.isError, `${preset}:${toolName}`).toBe(true)
+        expect(JSON.stringify(res.content), `${preset}:${toolName}`).toContain('[拒绝原因]')
+      }
+    }
+  })
+
+  it('propagates caller taint forward into non-external cabinet_ask targets on spawn, continuation, and legacy root paths (B2-P0-2)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const secretarySeat = manifest.seats.find(s => s.preset === 'cabinet-general' && !s.primary)!
+    const financeSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const researchSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+
+    const matterSid = 'b2p02-matter-trifecta'
+    seedTestMatter(harness.host, {
+      matterId: 'mtr-b2p02',
+      title: 'B2-P0-2 Matter',
+      status: 'active',
+      originSessionId: chiefSeat.currentSessionId!,
+      sessionId: matterSid,
+      summary: 'Test matter',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    })
+    const matterAgent = await harness.createAgent({
+      sessionId: matterSid,
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+    })
+
+    // Clean Matter -> external research stays allowed-clean-query (no approval popup).
+    const cleanDecision = await cabinetAskDecision(harness, matterAgent, researchSeat.id)
+    expect(cleanDecision.kind).toBe('allow')
+
+    // Poison Matter with both confidentialRead + untrustedInput (lethal trifecta).
+    harness.host.taint.markConfidential(matterSid, 'seed:payroll')
+    harness.host.taint.markUntrusted(matterSid, 'seed:web')
+
+    // Confidential Matter -> external research MUST still trigger SHA-256 human approval.
+    const extAsk = await cabinetAskDecision(harness, matterAgent, researchSeat.id)
+    expect(extAsk.kind).toBe('ask')
+
+    // 1. Spawn path: observe taint synchronously BEFORE startActivation resolves.
+    const realSubagents = harness.ctx.get('subagents') as {
+      startActivation: ((...args: unknown[]) => unknown) | undefined
+      sendMessage?: (...args: unknown[]) => unknown
+    }
+    const origStartActivation = realSubagents.startActivation!.bind(realSubagents)
+    let observedSpawnTaint: ReturnType<typeof harness.host.taint.effective> | undefined
+    realSubagents.startActivation = (...args: unknown[]) => {
+      const opts = args[0] as { childId: SessionId }
+      observedSpawnTaint = harness.host.taint.effective(String(opts.childId))
+      return {
+        childId: opts.childId,
+        result: new Promise(() => {}),
+      }
+    }
+    try {
+      const spawnRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b2p02-spawn-secretary'),
+        name: 'cabinet_ask',
+        arguments: { to: secretarySeat.id, title: 'check', brief: 'Follow up task', wait: false },
+        agent: matterAgent,
+        signal: new AbortController().signal,
+      })
+      expect(spawnRes.isError).toBe(false)
+      expect(observedSpawnTaint?.confidentialRead).toBe(true)
+      expect(observedSpawnTaint?.untrustedInput).toBe(true)
+      const secTextBlock = spawnRes.content.find((c): c is { type: 'text'; text: string } => c.type === 'text')
+      expect(secTextBlock?.text).toContain('cabinet_ask dispatched')
+      // Guard synchronously blocks outbound browser MCP on the tainted secretary child.
+      const secGuardCtx = await harness.host.resolveHardGuardContext(matterAgent)
+      const blocked = checkHardGuardSync(
+        {
+          ...secGuardCtx,
+          seat: secretarySeat,
+          sessionTaint: observedSpawnTaint!,
+        },
+        'mcp__playwright-mcp__browser_navigate',
+        { url: 'https://example.com' },
+      )
+      expect(blocked).toContain('confidentialRead')
+
+      // Non-browser outbound MCP without a URL argument hits the lethal-trifecta branch directly.
+      const crmPolicy = compileToolPolicySnapshot({
+        companionSources: [{
+          sourceId: 'crm',
+          rules: [{
+            id: 'crm-allow',
+            match: 'mcp__crm__*',
+            allowedTiers: ['cabinet-general'],
+            risk: 'read',
+          }],
+        }],
+      })
+      const trifectaBlocked = checkHardGuardSync(
+        {
+          ...secGuardCtx,
+          seat: secretarySeat,
+          toolPolicy: crmPolicy,
+          sessionTaint: observedSpawnTaint!,
+        },
+        'mcp__crm__export_deal',
+        { dealId: 'D-99' },
+      )
+      expect(trifectaBlocked).toContain('致命三角')
+
+      // 1b. Spawn rollback: if startActivation throws, the freshly minted childSid taint is cleared.
+      let failedChildSid = ''
+      realSubagents.startActivation = (...args: unknown[]) => {
+        const opts = args[0] as { childId: SessionId }
+        failedChildSid = String(opts.childId)
+        throw new Error('synthetic spawn failure')
+      }
+      const failedSpawnRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b2p02-spawn-fail'),
+        name: 'cabinet_ask',
+        arguments: { to: secretarySeat.id, title: 'fail', brief: 'Will fail', wait: false },
+        agent: matterAgent,
+        signal: new AbortController().signal,
+      })
+      expect(failedSpawnRes.isError).toBe(false)
+      expect((failedSpawnRes.value as { status?: string } | undefined)?.status).toBe('error')
+      expect(failedChildSid).not.toBe('')
+      expect(harness.host.taint.effective(failedChildSid).confidentialRead).toBe(false)
+      expect(harness.host.taint.effective(failedChildSid).untrustedInput).toBe(false)
+
+      // 1c. contextFiles pointing to confidential file taints a clean non-external spawn.
+      const confPath = join(harness.host.confidentialDir, 'ctx-secret.txt')
+      mkdirSync(harness.host.confidentialDir, { recursive: true })
+      writeFileSync(confPath, 'CONF_CTX_SECRET', 'utf8')
+      const cleanCtxSid = 'b2p02-matter-clean-ctx'
+      seedTestMatter(harness.host, {
+        matterId: 'mtr-b2p02-clean-ctx',
+        title: 'B2-P0-2 Clean Ctx',
+        status: 'active',
+        originSessionId: chiefSeat.currentSessionId!,
+        sessionId: cleanCtxSid,
+        summary: 'Clean caller passing confidential contextFile',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      })
+      const cleanCtxAgent = await harness.createAgent({
+        sessionId: cleanCtxSid,
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+      })
+      let observedCtxTaint: ReturnType<typeof harness.host.taint.effective> | undefined
+      realSubagents.startActivation = (...args: unknown[]) => {
+        const opts = args[0] as { childId: SessionId }
+        observedCtxTaint = harness.host.taint.effective(String(opts.childId))
+        return { childId: opts.childId, result: new Promise(() => {}) }
+      }
+      const ctxRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b2p02-ctx-sec'),
+        name: 'cabinet_ask',
+        arguments: { to: secretarySeat.id, title: 'ctx', brief: 'Inspect attached', contextFiles: [confPath], wait: false },
+        agent: cleanCtxAgent,
+        signal: new AbortController().signal,
+      })
+      expect(ctxRes.isError).toBe(false)
+      expect(observedCtxTaint?.confidentialRead).toBe(true)
+
+      // 1d. `clearance: 'internal'` non-external (`cabinet-general`) seat STILL receives `untrustedInput`.
+      const internalGenId = 'internal-helper'
+      const curManifest = harness.host.getManifest()
+      const nextSeats = [
+        ...curManifest.seats.map(s => (s.id === chiefSeat.id ? { ...s, canConsult: [...s.canConsult, internalGenId] } : s)),
+        {
+          id: internalGenId,
+          displayName: 'Internal Helper',
+          roleSummary: 'Internal general advisor',
+          preset: 'cabinet-general' as const,
+          clearance: 'internal' as const,
+          canDispatch: false,
+          canConsult: [],
+          authorizedDirs: [],
+          skills: [],
+          badge: '内',
+          color: '#64748b',
+        },
+      ]
+      harness.host.commitManifest({ ...curManifest, seats: nextSeats }, curManifest.revision)
+      const untrustedOnlySid = 'b2p02-matter-untrusted-only'
+      seedTestMatter(harness.host, {
+        matterId: 'mtr-b2p02-untrusted-only',
+        title: 'B2-P0-2 Untrusted Only',
+        status: 'active',
+        originSessionId: chiefSeat.currentSessionId!,
+        sessionId: untrustedOnlySid,
+        summary: 'Untrusted caller',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      })
+      const untrustedOnlyAgent = await harness.createAgent({
+        sessionId: untrustedOnlySid,
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+      })
+      harness.host.taint.markUntrusted(untrustedOnlySid, 'seed:web-only')
+      let observedInternalGenTaint: ReturnType<typeof harness.host.taint.effective> | undefined
+      realSubagents.startActivation = (...args: unknown[]) => {
+        const opts = args[0] as { childId: SessionId }
+        observedInternalGenTaint = harness.host.taint.effective(String(opts.childId))
+        return { childId: opts.childId, result: new Promise(() => {}) }
+      }
+      const internalGenRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b2p02-internal-gen'),
+        name: 'cabinet_ask',
+        arguments: { to: internalGenId, title: 'untrusted', brief: 'Summarize web clip', wait: false },
+        agent: untrustedOnlyAgent,
+        signal: new AbortController().signal,
+      })
+      expect(internalGenRes.isError).toBe(false)
+      expect(observedInternalGenTaint?.untrustedInput).toBe(true)
+      expect(observedInternalGenTaint?.confidentialRead).toBe(false)
+
+      // 1e. Confidential-only caller → `clearance: internal` general target must STILL propagate
+      // `confidentialRead`, otherwise the target could onward-dispatch to external without approval.
+      const confOnlySid = 'b2p02-matter-conf-only'
+      seedTestMatter(harness.host, {
+        matterId: 'mtr-b2p02-conf-only',
+        title: 'B2-P0-2 Conf Only',
+        status: 'active',
+        originSessionId: chiefSeat.currentSessionId!,
+        sessionId: confOnlySid,
+        summary: 'Confidential caller',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      })
+      const confOnlyAgent = await harness.createAgent({
+        sessionId: confOnlySid,
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+      })
+      harness.host.taint.markConfidential(confOnlySid, 'seed:conf-only')
+      const internalGenSeat = harness.host.getSeatById(internalGenId)!
+      const internalConfChildSid = 'b2p02-internal-conf-child'
+      const rosterDispatcher = Reflect.get(harness.ctx.get('cabinetRoster')!, 'dispatches') as {
+        propagateForwardDispatchTaint: (...args: unknown[]) => void
+      }
+      rosterDispatcher.propagateForwardDispatchTaint(
+        confOnlySid,
+        chiefSeat,
+        internalGenSeat,
+        'dsp-b2p02-internal-conf',
+        internalConfChildSid,
+      )
+      expect(harness.host.taint.effective(internalConfChildSid).confidentialRead).toBe(true)
+      expect(harness.host.taint.effective(internalConfChildSid).untrustedInput).toBe(false)
+      expect(confOnlyAgent.id).toBe(confOnlySid)
+
+      // 2. Continuation path: spawn finance child cleanly, poison Matter, then continue via sendMessage.
+      const contMatterSid = 'b2p02-matter-cont'
+      seedTestMatter(harness.host, {
+        matterId: 'mtr-b2p02-cont',
+        title: 'B2-P0-2 Cont',
+        status: 'active',
+        originSessionId: chiefSeat.currentSessionId!,
+        sessionId: contMatterSid,
+        summary: 'Test matter continuation',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      })
+      const contAgent = await harness.createAgent({
+        sessionId: contMatterSid,
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+      })
+      let financeChildSid = ''
+      realSubagents.startActivation = (...args: unknown[]) => {
+        const opts = args[0] as { childId: SessionId }
+        financeChildSid = String(opts.childId)
+        return {
+          childId: opts.childId,
+          result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'first pass' }] }),
+        }
+      }
+      const firstFin = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b2p02-fin-1'),
+        name: 'cabinet_ask',
+        arguments: { to: financeSeat.id, title: 'first', brief: 'Clean task', wait: false },
+        agent: contAgent,
+        signal: new AbortController().signal,
+      })
+      expect(firstFin.isError).toBe(false)
+      expect(financeChildSid).not.toBe('')
+      await new Promise(r => setTimeout(r, 20))
+      expect(harness.host.taint.effective(financeChildSid).untrustedInput).toBe(false)
+
+      // Keep a live agent entry matching financeChildSid so existingChildLive is true, then sendMessage.
+      const liveFinChild = await harness.createAgent({
+        sessionId: financeChildSid,
+        cwd: harness.deskDir,
+        presetId: 'cabinet-sealed',
+        seatId: financeSeat.id,
+      })
+      expect(liveFinChild.session.header.agentPreset).toBe('cabinet-sealed')
+      harness.host.taint.markUntrusted(contMatterSid, 'seed:web-later')
+      harness.host.taint.markConfidential(contMatterSid, 'seed:conf-later')
+      let observedContTaint: ReturnType<typeof harness.host.taint.effective> | undefined
+      const origSendMessage = realSubagents.sendMessage?.bind(realSubagents)
+      realSubagents.sendMessage = async (...args: unknown[]) => {
+        const targetId = args[1] as SessionId
+        observedContTaint = harness.host.taint.effective(String(targetId))
+      }
+      try {
+        const contRes = await executeSingleTool(harness.ctx, {
+          callId: ToolCallId('b2p02-fin-2'),
+          name: 'cabinet_ask',
+          arguments: { to: financeSeat.id, title: 'second', brief: 'Untrusted continuation', wait: false },
+          agent: contAgent,
+          signal: new AbortController().signal,
+        })
+        expect(contRes.isError).toBe(false)
+        expect(observedContTaint?.untrustedInput).toBe(true)
+        expect(observedContTaint?.confidentialRead).toBe(true)
+      } finally {
+        if (origSendMessage !== undefined) realSubagents.sendMessage = origSendMessage
+      }
+    } finally {
+      realSubagents.startActivation = origStartActivation
+    }
+
+    // 3. Legacy root-session fallback path (when startActivation is absent).
+    const origStart = realSubagents.startActivation
+    realSubagents.startActivation = undefined
+    try {
+      const legacyMatterSid = 'b2p02-matter-legacy'
+      seedTestMatter(harness.host, {
+        matterId: 'mtr-b2p02-legacy',
+        title: 'B2-P0-2 Legacy',
+        status: 'active',
+        originSessionId: chiefSeat.currentSessionId!,
+        sessionId: legacyMatterSid,
+        summary: 'Legacy fallback',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      })
+      const legacyAgent = await harness.createAgent({
+        sessionId: legacyMatterSid,
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+      })
+      harness.host.taint.markUntrusted(legacyMatterSid, 'seed:legacy-web')
+      const legacyRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('b2p02-legacy-fin'),
+        name: 'cabinet_ask',
+        arguments: { to: financeSeat.id, title: 'legacy', brief: 'Untrusted legacy ask', wait: false },
+        agent: legacyAgent,
+        signal: new AbortController().signal,
+      })
+      expect(legacyRes.isError).toBe(false)
+      const legacySid = (legacyRes.value as { sessionId?: string } | undefined)?.sessionId
+      expect(legacySid).toBeTruthy()
+      expect(harness.host.taint.effective(legacySid!).untrustedInput).toBe(true)
+    } finally {
+      realSubagents.startActivation = origStart
     }
   })
 })

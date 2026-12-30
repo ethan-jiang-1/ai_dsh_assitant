@@ -113,6 +113,7 @@ export {
   upsertMatter,
 } from './matters.ts'
 export {
+  classifyBlueprintPackPath,
   compilePackDirectory,
   extractPresetPersonaPrefix,
   formatCabinetInspection,

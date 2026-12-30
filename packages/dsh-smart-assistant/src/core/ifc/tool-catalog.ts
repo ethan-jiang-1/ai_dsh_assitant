@@ -32,6 +32,7 @@ export type ToolPolicyTag =
   | 'external-web'
   | 'shell'
   | 'workflow'
+  | 'subagent-control'
   | 'untrusted-producer'
   | 'unsafe-mcp'
   | 'mcp-resource'
@@ -289,43 +290,53 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   },
   {
     name: 'send_message',
-    layer: 'native-common',
-    tiers: 'all',
-    restrictable: true,
-    baselineEffective: true,
-    tags: [],
-    availabilityRule: 'All tiers (mounted by tool-subagent-control in every preset)',
-    guardSummary: 'Continues existing subagent within same session hierarchy',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['subagent-control'],
+    availabilityRule: 'Forbidden on all cabinet tiers and headless (tool-subagent-control removed to close cross-tier messaging bypass)',
+    guardSummary: 'Unconditionally hard-denied by ToolPolicy and checkHardGuardSync; delegate via cabinet_ask instead',
   },
   {
     name: 'interrupt_agent',
-    layer: 'native-common',
-    tiers: 'all',
-    restrictable: true,
-    baselineEffective: true,
-    tags: [],
-    availabilityRule: 'All tiers (mounted by tool-subagent-control in every preset)',
-    guardSummary: 'Interrupts active child subagent',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['subagent-control'],
+    availabilityRule: 'Forbidden on all cabinet tiers and headless (tool-subagent-control removed)',
+    guardSummary: 'Unconditionally hard-denied by ToolPolicy and checkHardGuardSync',
   },
   {
     name: 'list_agents',
-    layer: 'native-common',
-    tiers: 'all',
-    restrictable: true,
-    baselineEffective: true,
-    tags: [],
-    availabilityRule: 'All tiers (mounted by tool-subagent-control in every preset)',
-    guardSummary: 'Lists spawned child agents',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['subagent-control'],
+    availabilityRule: 'Forbidden on all cabinet tiers and headless (tool-subagent-control removed to prevent cross-tier discovery)',
+    guardSummary: 'Unconditionally hard-denied by ToolPolicy and checkHardGuardSync',
   },
   {
     name: 'wait_agent',
-    layer: 'native-common',
-    tiers: 'all',
-    restrictable: true,
-    baselineEffective: true,
-    tags: [],
-    availabilityRule: 'All tiers (mounted by tool-subagent-control in every preset)',
-    guardSummary: 'Waits for spawned child agent completion',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['subagent-control'],
+    availabilityRule: 'Forbidden on all cabinet tiers and headless (tool-subagent-control removed)',
+    guardSummary: 'Unconditionally hard-denied by ToolPolicy and checkHardGuardSync',
+  },
+  {
+    name: 'session_send_message',
+    layer: 'forbidden-runtime',
+    tiers: 'none',
+    restrictable: false,
+    baselineEffective: false,
+    tags: ['subagent-control'],
+    availabilityRule: 'Forbidden on all cabinet tiers and headless (tool-session-control cross-session messaging disabled)',
+    guardSummary: 'Unconditionally hard-denied by ToolPolicy and checkHardGuardSync; delegate via cabinet_ask instead',
   },
 
   // ── 3. Tier-specific restrictable native DSH tools ────────────────────────────────────────
@@ -590,6 +601,7 @@ export const RECURSIVE_SEARCH_TOOLS: ReadonlySet<string> = setByTag('recursive-s
 export const VERIFY_TOOLS: ReadonlySet<string> = setByTag('verify')
 export const EXTERNAL_WEB_TOOLS: ReadonlySet<string> = setByTag('external-web')
 export const SHELL_TOOLS: ReadonlySet<string> = setByTag('shell')
+export const SUBAGENT_CONTROL_TOOLS: ReadonlySet<string> = setByTag('subagent-control')
 export const WORKFLOW_TOOLS: ReadonlySet<string> = setByTag('workflow')
 export const UNTRUSTED_PRODUCER_TOOLS: ReadonlySet<string> = setByTag('untrusted-producer')
 export const UNSAFE_MCP_TOOLS: ReadonlySet<string> = setByTag('unsafe-mcp')
@@ -758,6 +770,8 @@ const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
   'dsh-tool-jobs',
   'dsh-tool-workflow',
   'dsh-tool-agent-team',
+  'dsh-tool-subagent-control',
+  'dsh-tool-session-control',
   'dsh-plan-mode',
   'dsh-tool-session-query',
   'dsh-browser-use',
@@ -776,7 +790,7 @@ const EXTERNAL_FORBIDDEN_PLUGIN_SLUGS = [
 export const TIER_FORBIDDEN_PLUGIN_SLUGS: Readonly<Record<'cabinet-general' | 'cabinet-external' | 'cabinet-sealed', ReadonlySet<string>>> = {
   'cabinet-general': new Set([
     'dsh-tool-web', 'dsh-tool-bash', 'dsh-tool-pwsh', 'dsh-tool-jobs', 'dsh-tool-workflow',
-    'dsh-tool-agent-team', 'dsh-plan-mode', 'dsh-browser-use', 'dsh-tool-session-query',
+    'dsh-tool-agent-team', 'dsh-tool-subagent-control', 'dsh-tool-session-control', 'dsh-plan-mode', 'dsh-browser-use', 'dsh-tool-session-query',
     'dsh-tool-goal', 'dsh-command-goal', 'dsh-command-compact',
   ]),
   'cabinet-external': new Set([...EXTERNAL_FORBIDDEN_PLUGIN_SLUGS, 'dsh-tool-schedule']),
@@ -794,6 +808,7 @@ export const HEADLESS_CODING_ROWS = [
   'tool-web',
   'plan-mode',
   'tool-subagent-fork',
+  'tool-subagent-control',
   'tool-workflow',
   'tool-goal',
   'command-goal',

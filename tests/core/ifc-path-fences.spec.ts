@@ -167,7 +167,7 @@ describe('Round-1 S1 path fences', () => {
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.deskDir, 'plain.md') })).toBeUndefined()
   })
 
-  it('internal parent symlinks are refused by SafeBoundaryFs, the fenced deliverable, and cabinet_calc', () => {
+  it('internal parent symlinks are refused by SafeBoundaryFs, the fenced deliverable, and cabinet_calc', async () => {
     const sroot = join(tempRoot('sbfs-'), 'root')
     mkdirSync(join(sroot, 'sub'), { recursive: true })
     writeFileSync(join(sroot, 'sub', 'a.txt'), 'x', 'utf8')
@@ -205,10 +205,10 @@ describe('Round-1 S1 path fences', () => {
     symlinkSync(join(calcDesk, 'sub'), join(calcDesk, 'linksub'))
     const calcLink = join(calcAlias, 'alias')
     symlinkSync(calcDesk, calcLink)
-    const blocked = runOfflineCalc('return readText("linksub/target.md")', [calcLink], calcLink)
+    const blocked = await runOfflineCalc('return readText("linksub/target.md")', [calcLink], calcLink)
     expect(blocked.ok).toBe(false)
     expect(blocked.error).toContain('symbolic links')
-    const allowed = runOfflineCalc('return readText("sub/target.md")', [calcLink], calcLink)
+    const allowed = await runOfflineCalc('return readText("sub/target.md")', [calcLink], calcLink)
     expect(allowed.ok).toBe(true)
   })
 })

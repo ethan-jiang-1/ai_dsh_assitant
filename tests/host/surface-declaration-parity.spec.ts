@@ -3,11 +3,10 @@
  *
  * `effectiveToolSetForSeat` is not the surface restriction (that is Sentinel ToolPolicy), but it is the
  * answer three consumers trust: the prompt-preview report the operator reads, the skill gate that
- * decides whether a curated skill is available, and the skill-mismatch warnings. Five agent-team tools
- * (`send_message`, `list_agents`, `wait_agent`, `interrupt_agent`, `list_subagent_models`) are mounted
- * by `tool-subagent-control`/`tool-subagent` in EVERY preset, yet were declared
- * `baselineEffective: false`, so the preview under-reported them and any skill declaring one of them was
- * filtered out as "requires an unavailable tool".
+ * decides whether a curated skill is available, and the skill-mismatch warnings. `subagent` and
+ * `list_subagent_models` are mounted by `tool-subagent` in every preset, while `tool-subagent-control`
+ * (`send_message`, `list_agents`, `wait_agent`, `interrupt_agent`) is physically removed and hard-denied
+ * across all tiers to close cross-tier messaging bypasses.
  *
  * The invariant is deliberately one-directional: a tool may be in the declared set without being
  * mounted (an optional helper, a provider-dependent tool), but anything the model is actually offered
@@ -33,6 +32,9 @@ afterEach(async () => {
 const AGENT_TEAM_TOOLS = [
   'subagent',
   'list_subagent_models',
+] as const
+
+const REMOVED_SUBAGENT_CONTROL_TOOLS = [
   'send_message',
   'interrupt_agent',
   'list_agents',
@@ -40,10 +42,13 @@ const AGENT_TEAM_TOOLS = [
 ] as const
 
 describe('declared seat tools cover the observed surface (BUG-669)', () => {
-  it('declares every agent-team tool as baseline-effective (they are mounted in every preset)', () => {
+  it('declares mounted subagent tools as baseline-effective and keeps removed control tools excluded', () => {
     const baseline = TOOL_CATALOG.filter(t => t.baselineEffective).map(t => t.name)
     for (const name of AGENT_TEAM_TOOLS) {
       expect(baseline, name).toContain(name)
+    }
+    for (const name of REMOVED_SUBAGENT_CONTROL_TOOLS) {
+      expect(baseline, name).not.toContain(name)
     }
   })
 
@@ -78,6 +83,9 @@ describe('declared seat tools cover the observed surface (BUG-669)', () => {
         }
         // Fail loud if the capture broke: a seat always has the file tools.
         expect(exposed.has('read'), `${preset}: schema capture must observe real tools`).toBe(true)
+        for (const forbidden of REMOVED_SUBAGENT_CONTROL_TOOLS) {
+          expect(exposed.has(forbidden), `${preset}: removed control tool ${forbidden} must not be exposed`).toBe(false)
+        }
 
         const declared = new Set(effectiveToolSetForSeat(seat))
         const undeclared = [...exposed].filter(name => !declared.has(name)).sort()

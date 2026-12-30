@@ -150,6 +150,7 @@ describe('V2 built bundle self-containment & exports', () => {
       'tool-web',
       'plan-mode',
       'tool-subagent-fork',
+      'tool-subagent-control',
       'tool-workflow',
       'tool-goal',
       'command-goal',

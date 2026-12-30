@@ -67,7 +67,7 @@ describe('single-source tool & policy catalog invariants', () => {
         expect(restrictable.has(ownTool), `host-own "${ownTool}" leaked into ${tier} restrictable set`).toBe(false)
       }
     }
-    expect(COMMON_RESTRICTABLE.length).toBe(16)
+    expect(COMMON_RESTRICTABLE.length).toBe(12)
     expect(RESTRICTABLE_NATIVE_TOOLS_BY_TIER['cabinet-general']).toEqual(
       new Set([...COMMON_RESTRICTABLE, 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit', 'ask_user_question']),
     )
@@ -95,6 +95,7 @@ describe('single-source tool & policy catalog invariants', () => {
       expect(externalWebTools.has(u)).toBe(true)
     }
     expect(byTag('shell')).toEqual(new Set(['bash', 'pwsh', 'shell']))
+    expect(byTag('subagent-control')).toEqual(new Set(['send_message', 'interrupt_agent', 'list_agents', 'wait_agent', 'session_send_message']))
     expect(byTag('workflow')).toEqual(new Set(['workflow', 'run_workflow']))
     expect(byTag('unsafe-mcp')).toEqual(new Set(['mcp__playwright-mcp__browser_run_code_unsafe']))
     expect(MCP_RESOURCE_TOOLS).toEqual(
@@ -114,6 +115,9 @@ describe('single-source tool & policy catalog invariants', () => {
     }
     expect(TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-sealed'].has('dsh-tool-web')).toBe(true)
     expect(TIER_FORBIDDEN_PLUGIN_SLUGS['cabinet-external'].has('dsh-tool-web')).toBe(false)
+    for (const tier of CABINET_PRESET_IDS) {
+      expect(TIER_FORBIDDEN_PLUGIN_SLUGS[tier].has('dsh-tool-subagent-control'), tier).toBe(true)
+    }
   })
 
   it('derives effectiveToolSetForSeat across tiers, fsMode=read-only, and disableNativeTools without drift', () => {

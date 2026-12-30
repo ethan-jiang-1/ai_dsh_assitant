@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   effectiveToolSetForSeat,
   scaffoldSeatFiles,
+  validateCabinetManifest,
   validateSeatCapabilities,
   validateSeatEntry,
   type SeatSpec,
@@ -153,5 +154,23 @@ describe('Round-4 R6 roster: disableNativeTools host-own rejection (BUG-822)', (
     // (the host mounts it via canDispatch); a validated deny can no longer erase it.
     const seat: SeatSpec = { ...baseSeat, capabilities: { tools: { disableNativeTools: ['schedule_create'] } } }
     expect(effectiveToolSetForSeat(seat).has('cabinet_ask')).toBe(true)
+  })
+})
+
+describe('validateCabinetManifest enforces validateDeskDir when boundaries are provided (B2-P0-3)', () => {
+  it('rejects forbidden deskDir roots while admitting clean desk paths', () => {
+    const root = mkTemp('r6-manifest-desk-')
+    const userHome = join(root, 'home')
+    const dshHome = join(root, 'dsh')
+    const dataDir = join(dshHome, 'cabinet')
+    const boundaries = { userHome, dshHome, dataDir }
+    const mkManifest = (deskDir: string) => ({ schemaVersion: 1, revision: 1, deskDir, seats: [] })
+
+    expect(validateCabinetManifest(mkManifest(join(dshHome, 'sessions')), boundaries).kind).toBe('corrupt')
+    expect(validateCabinetManifest(mkManifest(join(userHome, '.ssh')), boundaries).kind).toBe('corrupt')
+    expect(validateCabinetManifest(mkManifest(dataDir), boundaries).kind).toBe('corrupt')
+    expect(validateCabinetManifest(mkManifest(join(dataDir, 'shared')), boundaries).kind).toBe('corrupt')
+    expect(validateCabinetManifest(mkManifest(join(dataDir, 'desk')), boundaries).kind).toBe('ok')
+    expect(validateCabinetManifest(mkManifest(join(root, 'clean-desk')), boundaries).kind).toBe('ok')
   })
 })

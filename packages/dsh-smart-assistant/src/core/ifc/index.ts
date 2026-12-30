@@ -39,6 +39,7 @@ export type {
 } from './guard.ts'
 export {
   assertAllowedExternalRoot,
+  expandTildePath,
   extractDeclaredPathArgs,
   extractToolPathArgs,
   extractUnkeyedPathCandidates,
@@ -72,6 +73,7 @@ export {
   READ_TOOLS,
   RECURSIVE_SEARCH_TOOLS,
   RESTRICTABLE_NATIVE_TOOLS_BY_TIER,
+  SUBAGENT_CONTROL_TOOLS,
   TIER_FORBIDDEN_PLUGIN_SLUGS,
   TOOL_CATALOG,
   UNTRUSTED_PRODUCER_TOOLS,

@@ -150,6 +150,7 @@ async function main(): Promise<void> {
         'command-goal',
         'command-compact',
         'tool-agent-team',
+        'tool-subagent-control',
       ]
       const stillEnabled = mustRemainDisabled.filter(id => !disabledId(headlessDump, id))
       if (stillEnabled.length > 0) {

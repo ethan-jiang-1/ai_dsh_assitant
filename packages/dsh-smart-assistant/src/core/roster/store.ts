@@ -426,8 +426,21 @@ export function validateCabinetManifest(
       return corrupt('cabinet.yaml activePack must be a valid kebab-case identifier or <pkg>[:<pack-id>] package spec when specified')
     }
   }
-  if (raw.deskDir !== undefined && (typeof raw.deskDir !== 'string' || raw.deskDir.trim() === '' || !isAbsolute(raw.deskDir))) {
-    return corrupt('cabinet.yaml deskDir must be an absolute path when specified')
+  if (raw.deskDir !== undefined) {
+    if (typeof raw.deskDir !== 'string' || raw.deskDir.trim() === '' || !isAbsolute(raw.deskDir)) {
+      return corrupt('cabinet.yaml deskDir must be an absolute path when specified')
+    }
+    if (boundaries?.dshHome !== undefined && boundaries.userHome !== undefined) {
+      const deskCheck = validateDeskDir(raw.deskDir, {
+        dshHome: boundaries.dshHome,
+        userHome: boundaries.userHome,
+        ...(boundaries.dataDir !== undefined ? { dataDir: boundaries.dataDir } : {}),
+        ...(boundaries.packageDir !== undefined ? { packageDir: boundaries.packageDir } : {}),
+      })
+      if (!deskCheck.ok) {
+        return corrupt(`cabinet.yaml deskDir is forbidden: ${deskCheck.error}`)
+      }
+    }
   }
   if (!Array.isArray(raw.seats)) return corrupt('cabinet.yaml seats must be a sequence')
 

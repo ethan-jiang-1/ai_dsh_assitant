@@ -64,6 +64,7 @@ const EXPECTED_HEADLESS_CODING_ROWS = [
   'tool-web',
   'plan-mode',
   'tool-subagent-fork',
+  'tool-subagent-control',
   'tool-workflow',
   'tool-goal',
   'command-goal',

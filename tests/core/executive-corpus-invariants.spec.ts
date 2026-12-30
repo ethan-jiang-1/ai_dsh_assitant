@@ -174,13 +174,13 @@ describe('Executive bilingual & adversarial corpus invariants (cabinet-core)', (
     }
   })
 
-  it('preserves RFC 4180 multiline CSV in cabinet_calc and preserves brain consolidation/commitments/emoji fidelity', () => {
+  it('preserves RFC 4180 multiline CSV in cabinet_calc and preserves brain consolidation/commitments/emoji fidelity', async () => {
     const dir = makeTmp('brain-corpus-')
     const csvPath = join(dir, 'ledger.csv')
     writeFileSync(csvPath, RFC4180_MULTILINE_CSV, 'utf8')
 
     // 1. RFC 4180 CSV with BOM, quoted newline, doubled quotes, and thousands comma.
-    const calc = runOfflineCalc(
+    const calc = await runOfflineCalc(
       'const rows = readCsv(\'ledger.csv\'); return { count: rows.length, r0: rows[0], r1: rows[1] }',
       [dir],
       dir,

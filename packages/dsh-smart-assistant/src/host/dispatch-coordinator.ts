@@ -13,7 +13,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { describeFailure, readJsonArrayWithHash, writeJsonCas } from '../core/safety/index.ts'
+import { describeFailure, expandTildePath, readJsonArrayWithHash, writeJsonCas } from '../core/safety/index.ts'
 import {
   CABINET_DISPATCHES_FILE,
   DISPATCH_RESULT_SOURCE_KIND,
@@ -39,7 +39,7 @@ import {
   trimDispatchRecords,
   type DispatchKernelState,
 } from '../core/roster/index.ts'
-import { EXTERNAL_SEND_UNKNOWN_GUIDANCE, wrapUntrustedExternalContent } from '../core/ifc/index.ts'
+import { EXTERNAL_SEND_UNKNOWN_GUIDANCE, resolveCanonicalSync, wrapUntrustedExternalContent } from '../core/ifc/index.ts'
 import type { CabinetPresetId, DispatchRecord, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
 import { composeSettlementWakeupBatch } from './dispatch-settlement.ts'
 import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
@@ -626,6 +626,40 @@ export class DispatchCoordinator {
     }
   }
 
+  private propagateForwardDispatchTaint(
+    callerSessionId: string,
+    callerSeat: SeatSpec,
+    targetSeat: SeatSpec,
+    dispatchId: string,
+    targetSessionId: string,
+    contextFiles?: readonly string[],
+  ): void {
+    const host = this.ctx.get('cabinetHost')
+    if (host === undefined) return
+    // Only `cabinet-external` targets legitimately drop confidential taint: the cross-seat gate
+    // has already approved that transfer. A `cabinet-general` seat with `clearance: internal`
+    // can still dispatch onward (e.g. to an external seat), so it must keep the caller's taint.
+    if (targetSeat.preset === 'cabinet-external') return
+    const callerTaint = host.effectiveSessionTaint(callerSessionId)
+    if (callerTaint.untrustedInput) {
+      host.taint.markUntrusted(targetSessionId, `dispatch-forward:${dispatchId}:${callerSessionId}`)
+    }
+    if (callerTaint.confidentialRead) {
+      host.taint.markConfidential(targetSessionId, `dispatch-forward:${dispatchId}:${callerSessionId}`)
+    }
+    if (contextFiles !== undefined && contextFiles.length > 0) {
+      for (const relOrAbs of contextFiles) {
+        const canonical = resolveCanonicalSync(expandTildePath(relOrAbs, host.userHome), host.deskDir)
+        if (host.isConfidentialReadTarget(canonical, host.deskDir, callerSeat.id)) {
+          host.taint.markConfidential(targetSessionId, `dispatch-context:${dispatchId}:${relOrAbs}`)
+        }
+        if (host.isUntrustedReadTarget(canonical, host.deskDir, callerSeat)) {
+          host.taint.markUntrusted(targetSessionId, `dispatch-context:${dispatchId}:${relOrAbs}`)
+        }
+      }
+    }
+  }
+
   private enqueueSettlement(
     record: DispatchRecord,
     reply: string,
@@ -951,6 +985,7 @@ export class DispatchCoordinator {
               this.putDispatch(record)
               this.setActiveDispatchForSession(existingChildId, dispatchId)
               if (!shouldWait) this.setAsyncDispatch(dispatchId, true)
+              this.propagateForwardDispatchTaint(sid, seat, targetSeat, dispatchId, existingChildId, contextFiles)
               this.persistDispatches()
 
               if (!shouldWait) {
@@ -1097,6 +1132,7 @@ export class DispatchCoordinator {
           this.putDispatch(record)
           this.setActiveDispatchForSession(childSid, dispatchId)
           if (!shouldWait) this.addSubagentActivation(dispatchId)
+          this.propagateForwardDispatchTaint(sid, seat, targetSeat, dispatchId, childSid, contextFiles)
           this.persistDispatches()
 
           const activationAbort = new AbortController()
@@ -1107,6 +1143,7 @@ export class DispatchCoordinator {
             if (isExecAborted()) activationAbort.abort()
             else exec.signal.addEventListener('abort', onExecAbortForStart, { once: true })
           }
+          let activationStarted = false
           try {
             const activation = await subagents.startActivation({
               provider: 'spawn',
@@ -1121,6 +1158,7 @@ export class DispatchCoordinator {
               signal: activationAbort.signal,
               delivery: 'caller',
             })
+            activationStarted = true
             this.titleSpecialistSession(childId, `${targetSeat.displayName} · ${taskTitle}`.slice(0, 64))
             this.syncMatterFromDispatch(record)
 
@@ -1294,6 +1332,7 @@ export class DispatchCoordinator {
             this.specialistChildSignatures.delete(childSid)
             this.removeDispatch(dispatchId)
             this.persistDispatches()
+            if (!activationStarted) host.taint.clear(childSid)
             host.unbindSubagentSeat(childSid)
             if (matter !== undefined) {
               this.rollbackMatterSpecialistChild(matter.matterId, to, childSid, prevBoundChild, dispatchId)
@@ -1372,6 +1411,7 @@ export class DispatchCoordinator {
             fromSeatId: seat.id,
           },
         })
+        this.propagateForwardDispatchTaint(sid, seat, targetSeat, dispatchId, targetSid, contextFiles)
 
         if (!shouldWait) {
           const isFifoQueued = this.kernel.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
