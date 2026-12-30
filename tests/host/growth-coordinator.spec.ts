@@ -59,8 +59,9 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     const growth = harness.ctx.cabinetGrowth!
     expect(growth).toBeDefined()
 
-    // Non-primary seat proposing shared skill is safely constrained to its own seat scope!
-    const proposed = await growth.proposeSkill({
+    // B3-P1-6: a non-primary seat may NOT silently escalate to `shared`; reject instead of falling
+    // back to its own scope, then a seat-scoped proposal succeeds for that same seat.
+    const sharedAttempt = await growth.proposeSkill({
       sessionId: String(specAgent.id),
       callerSeat: specialistSeat,
       title: '毛利扣非测算打法',
@@ -68,6 +69,17 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
       description: 'Use when reviewing quarterly gross margin excluding one-off subsidies.',
       body: '1. Strip one-off subsidies.\n2. Recompute via cabinet_calc.',
       scope: 'shared',
+    })
+    expect(sharedAttempt.ok).toBe(false)
+
+    const proposed = await growth.proposeSkill({
+      sessionId: String(specAgent.id),
+      callerSeat: specialistSeat,
+      title: '毛利扣非测算打法',
+      slug: 'margin-adjusted-check',
+      description: 'Use when reviewing quarterly gross margin excluding one-off subsidies.',
+      body: '1. Strip one-off subsidies.\n2. Recompute via cabinet_calc.',
+      scope: 'seat',
     })
     expect(proposed.ok).toBe(true)
     if (!proposed.ok) return
@@ -100,6 +112,16 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     if (patchProp.ok) {
       const patched = await growth.resolveProposal(patchProp.proposal.id, 'confirm')
       expect(patched.ok).toBe(true)
+    }
+
+    // B3-P1-5: the later failure-mode patch changed SKILL.md, so reverting the original create
+    // must refuse (409) instead of blindly deleting the edited skill.
+    const driftedRevert = await growth.resolveProposal(proposed.proposal.id, 'revert')
+    expect(driftedRevert.ok).toBe(false)
+    expect(existsSync(skillPath)).toBe(true)
+    if (patchProp.ok) {
+      const patchReverted = await growth.resolveProposal(patchProp.proposal.id, 'revert')
+      expect(patchReverted.ok).toBe(true)
     }
 
     // Revert removes skill cleanly and refreshes live catalog
@@ -143,6 +165,9 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
       classification: 'internal',
       supersedeOld: true,
       confirm: true,
+      // This direct call models the principal control plane (inbox-route); a non-principal
+      // tool ingest of an untrusted inbox path now must stay pending (B3-P0-1).
+      principalInitiated: true,
     })
     expect(ingested.ok).toBe(true)
     if (ingested.ok) {
@@ -267,7 +292,9 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     expect(ingestRes.isError, JSON.stringify(ingestRes.content)).toBe(false)
     const ingestPayload = JSON.parse(ingestRes.content.map(b => (b.type === 'text' ? b.text : '')).join('')) as { ok?: boolean; status?: string }
     expect(ingestPayload.ok).toBe(true)
-    expect(ingestPayload.status).toBe('applied')
+    // Inbox-path ingest from a non-principal model call is external-untrusted and must go to the
+    // pending confirmation queue rather than auto-applying/archiving (B3-P0-1).
+    expect(ingestPayload.status).toBe('pending')
 
     // 3. Emit real `compaction/summary` through `primaryAgent.session.append` (triggers real DSH `(session, event)` listener)
     const nextSeq = primaryAgent.session.ownEvents().length

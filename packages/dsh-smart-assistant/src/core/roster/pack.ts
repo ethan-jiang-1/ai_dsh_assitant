@@ -995,15 +995,17 @@ function resolveSeatKnowledgeWithSiblings(input: {
   readonly boundaries?: ExternalRootBoundaries | undefined
   readonly sharedKnowledge?: readonly KnowledgeCollectionSpec[] | undefined
 }): ReturnType<typeof resolveSeatKnowledgeCollections> {
-  const otherSeatsKnowledge = input.manifest.seats
-    .filter(s => s.id !== input.seat.id)
+  const otherSeats = input.manifest.seats.filter(s => s.id !== input.seat.id)
+  const otherSeatsKnowledge = otherSeats
     .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
+  const otherSeatsAuthorizedDirs = otherSeats.flatMap(s => s.authorizedDirs)
   return resolveSeatKnowledgeCollections({
     dataDir: input.dataDir,
     seat: input.seat,
     boundaries: input.boundaries ?? { dataDir: input.dataDir },
     ...(input.sharedKnowledge !== undefined ? { sharedKnowledge: input.sharedKnowledge } : {}),
     ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
+    ...(otherSeatsAuthorizedDirs.length > 0 ? { otherSeatsAuthorizedDirs } : {}),
   })
 }
 
@@ -1143,7 +1145,7 @@ export function formatCabinetInspection(report: CabinetInspectionReport): string
   return lines.join('\n')
 }
 
-const FROZEN_SNAPSHOT_DEFAULT_BUDGET = 14_000
+const FROZEN_SNAPSHOT_DEFAULT_BUDGET = 18_000
 const CORDIS_JS_TAG = {
   tag: 'tag:yaml.org,2002:js',
   identify: (): boolean => false,

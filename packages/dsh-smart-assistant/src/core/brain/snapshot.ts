@@ -105,7 +105,7 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   // fail-open-ok: read-only snapshot; empty when dataDir unavailable | owner: cabinet-core | approver: arch | expires: 2027-06-30
   if (opened.kind !== 'ok') return ''
   const fs = opened.value
-  const maxChars = input.maxChars ?? 14_000
+  const maxChars = input.maxChars ?? 18_000
   const role = input.sessionRole ?? 'bound-seat'
 
   if (role === 'ephemeral') {
@@ -221,7 +221,17 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
 
   // Priority-aware section allocation (BUG-349): reserve budget for Identity, SOUL, Open Commitments,
   // and Seat Memory BEFORE truncating USER.md / Shared Memory / Topics, while preserving canonical order.
-  const fixedHeaderLen = parts.join('\n').length
+  const USER_HEADER = '\n## Principal Profile (USER.md — read-only unless principal confirms)\n'
+  const SHARED_HEADER = '\n## Shared Cabinet Memory (shared/MEMORY.md)\n'
+  // Exact bytes the two core memory sections need: header + full 2,500/3,000 caps + separators.
+  const CORE_MEMORY_RESERVE = USER_HEADER.length + 2_500 + 1 + SHARED_HEADER.length + 3_000 + 1
+  let headerText = parts.join('\n')
+  if (maxChars >= CORE_MEMORY_RESERVE && headerText.length + CORE_MEMORY_RESERVE > maxChars) {
+    // A pathological fixed header (e.g. a 12k-char roleSummary) must not silently squeeze out the
+    // pre-reserved USER/shared memory caps (B3-P1-9).
+    headerText = clampSection(headerText, maxChars - CORE_MEMORY_RESERVE)
+  }
+  const fixedHeaderLen = headerText.length
   let budgetLeft = Math.max(0, maxChars - fixedHeaderLen)
   const reserve = (header: string, body: string, cap: number): string | undefined => {
     if (body === '' || budgetLeft <= header.length + 2) return undefined
@@ -233,19 +243,32 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
     return section
   }
 
+  // F3=A: at the normal 18k budget pre-reserve USER.md (2,500) and shared/MEMORY.md (3,000)
+  // before SOUL/seat memory, so the 75% memory-pressure threshold stays mathematically honest.
+  // Tiny explicit budgets (e.g. 2,200 test fixtures) keep the legacy SOUL-first priority (BUG-349).
+  const preReserveProfileMemory = budgetLeft >= CORE_MEMORY_RESERVE
+  let userSection: string | undefined
+  let sharedSection: string | undefined
+  if (preReserveProfileMemory) {
+    userSection = reserve(USER_HEADER, userProfile, 2_500)
+    sharedSection = reserve(SHARED_HEADER, sharedMemory, 3_000)
+  }
   const soulSection = reserve('\n## Seat Charter (SOUL)\n', soul, 3_500)
   const listText = openCommitments.map(c => `- [${c.id}] ${c.text}${c.dueAt ? ` (due: ${c.dueAt})` : ''}`).join('\n')
   const commitSection = openCommitments.length > 0 ? reserve('\n## Open Commitments (shared/commitments.md)\n', listText, 1_500) : undefined
   const seatSection = reserve(`\n## Seat Memory (advisors/${input.seat.id}/MEMORY.md)\n`, seatMemory, 3_000)
-  const userSection = reserve('\n## Principal Profile (USER.md — read-only unless principal confirms)\n', userProfile, 2_500)
-  const sharedSection = reserve('\n## Shared Cabinet Memory (shared/MEMORY.md)\n', sharedMemory, 3_000)
+  if (!preReserveProfileMemory) {
+    userSection = reserve(USER_HEADER, userProfile, 2_500)
+    sharedSection = reserve(SHARED_HEADER, sharedMemory, 3_000)
+  }
   const topicSection = renderedTopics !== ''
     ? reserve('\n## Relevant Topic Summaries (read file explicitly if full detail is needed)\n', renderedTopics, 2_000)
     : undefined
 
+  const sectionParts: string[] = []
   for (const sec of [soulSection, userSection, sharedSection, seatSection, commitSection, topicSection]) {
-    if (sec !== undefined) parts.push(sec)
+    if (sec !== undefined) sectionParts.push(sec)
   }
 
-  return clampSection(parts.join('\n'), maxChars)
+  return clampSection([headerText, ...sectionParts].join('\n'), maxChars)
 }

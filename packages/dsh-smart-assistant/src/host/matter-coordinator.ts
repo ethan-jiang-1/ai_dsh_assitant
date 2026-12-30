@@ -40,7 +40,7 @@ import {
   upsertMatter,
 } from '../core/roster/index.ts'
 import { ensureDeskBoundaryMarker, formatMatterHandoffPrompt } from '../core/brain/index.ts'
-import { resolveCanonicalSync } from '../core/ifc/index.ts'
+import { expandTildePath, resolveCanonicalSync } from '../core/ifc/index.ts'
 import { readDeliverableBundle } from '../core/verify/index.ts'
 import type { DeliverableContractState, DispatchRecord, MatterRecord, MatterStatus, SeatSpec } from '../core/types.ts'
 import type { BrainHooksHandle } from './brain-hooks.ts'
@@ -1042,9 +1042,12 @@ export class MatterCoordinator {
         return live !== undefined ? host.resolveEffectiveSeat(live) : resolvePrimarySeat(host.getManifest())
       })()
       for (const relOrAbs of contextFiles) {
-        const canonical = resolveCanonicalSync(relOrAbs, host.deskDir)
+        const canonical = resolveCanonicalSync(expandTildePath(relOrAbs, host.userHome), host.deskDir)
         if (host.isConfidentialReadTarget(canonical, host.deskDir, originSeat?.id)) {
           host.taint.markConfidential(targetSid, `${prefix}-context:${relOrAbs}`)
+        }
+        if (originSeat !== undefined && host.isUntrustedReadTarget(canonical, host.deskDir, originSeat)) {
+          host.taint.markUntrusted(targetSid, `${prefix}-context:${relOrAbs}`)
         }
       }
     }

@@ -392,6 +392,7 @@ export function bindMemoryTools(deps: MemoryToolsDeps): () => void {
             proposedClaim: norm.bullet,
             sourceSessionId: sid,
             untrusted: taint.untrustedInput,
+            ...(taint.confidentialRead ? { confidential: true } : {}),
           })
           saveConflicts(host.dataDir, queued)
           const conflictId = queued[queued.length - 1]?.id

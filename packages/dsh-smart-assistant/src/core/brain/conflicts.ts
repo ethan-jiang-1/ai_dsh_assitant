@@ -40,6 +40,7 @@ function validateConflictList(raw: unknown): ReadResult<readonly MemoryConflict[
       || typeof r.untrusted !== 'boolean'
       || typeof r.detectedAt !== 'string'
       || (r.status !== 'pending' && r.status !== 'keep_existing' && r.status !== 'accept_proposed')
+      || (r.confidential !== undefined && typeof r.confidential !== 'boolean')
     ) {
       return corrupt(`conflicts.json[${i}] has invalid schema`)
     }
@@ -50,6 +51,7 @@ function validateConflictList(raw: unknown): ReadResult<readonly MemoryConflict[
       proposedClaim: r.proposedClaim,
       sourceSessionId: r.sourceSessionId,
       untrusted: r.untrusted,
+      ...(r.confidential === true ? { confidential: true } : {}),
       detectedAt: r.detectedAt,
       status: r.status,
       ...(typeof r.resolvedAt === 'string' ? { resolvedAt: r.resolvedAt } : {}),
@@ -82,6 +84,7 @@ export interface NewConflictInput {
   readonly proposedClaim: string
   readonly sourceSessionId: string
   readonly untrusted: boolean
+  readonly confidential?: boolean
   readonly nowIso?: string
 }
 
@@ -114,6 +117,7 @@ export function enqueueConflict(
     proposedClaim: proposedNorm,
     sourceSessionId: input.sourceSessionId,
     untrusted: input.untrusted,
+    ...(input.confidential === true ? { confidential: true } : {}),
     detectedAt: input.nowIso ?? new Date().toISOString(),
     status: 'pending',
   }

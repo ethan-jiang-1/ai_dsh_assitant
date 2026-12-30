@@ -245,7 +245,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       {
         required: ['cabinet_open_matter', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference', 'revise_memory', 'skill'],
         forbidden: ['cabinet_ask', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
-        maxBrainChars: 14_000,
+        maxBrainChars: 18_000,
       },
     ],
     [
@@ -253,7 +253,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       {
         required: ['web_search', 'web_fetch', 'verify_deliverable', 'read_document', 'kb_search', 'skill'],
         forbidden: ['cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'cabinet_calc', 'bash', 'pwsh'],
-        maxBrainChars: 14_000,
+        maxBrainChars: 18_000,
       },
     ],
     [
@@ -261,7 +261,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       {
         required: ['cabinet_calc', 'verify_deliverable', 'read_document', 'kb_search', 'skill'],
         forbidden: ['web_search', 'web_fetch', 'cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'bash', 'pwsh'],
-        maxBrainChars: 14_000,
+        maxBrainChars: 18_000,
       },
     ],
     [
@@ -269,7 +269,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       {
         required: ['cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'kb_search', 'remember_preference', 'revise_memory'],
         forbidden: ['cabinet_open_matter', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
-        maxBrainChars: 14_000,
+        maxBrainChars: 18_000,
       },
     ],
     [
@@ -277,7 +277,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       {
         required: ['schedule_create', 'verify_deliverable', 'read_document', 'kb_search'],
         forbidden: ['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'revise_memory', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
-        maxBrainChars: 14_000,
+        maxBrainChars: 18_000,
       },
     ],
   ])('matches frozen system prompt and tool schemas for %s without dev leaks', async (surface, policy) => {

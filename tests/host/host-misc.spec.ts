@@ -87,7 +87,7 @@ describe('Round-4 R8: diagnostics, state, settlement, relocate', () => {
     const running = composeSettlementWakeupBatch({
       batch: [{ record, reply: '', preset: 'cabinet-general', decisionOutcome: 'approved' }],
       liveRecordOf: (_id, fallback) => fallback,
-      deskDir: '/tmp',
+      dataDir: '/tmp',
       warn: () => {},
     })
     expect(running.sections[0]).toContain('继续执行中')
@@ -100,7 +100,7 @@ describe('Round-4 R8: diagnostics, state, settlement, relocate', () => {
         reply: '交付完成', preset: 'cabinet-general',
       }],
       liveRecordOf: (_id, fallback) => fallback,
-      deskDir: '/tmp',
+      dataDir: '/tmp',
       warn: () => {},
     })
     expect(done.summary).toContain('完成 1 项任务')

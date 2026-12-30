@@ -87,6 +87,11 @@ export interface HardGuardContext {
   readonly sessionTaint?: SessionTaintState
   /** Set when `tools.restrict()` could not be installed on initial bind, enforcing fail-closed guard. */
   readonly restrictionFailed?: boolean
+  /**
+   * Other seats' confidential `authorizedDirs` and knowledge roots (B2-P1-1 / B2-P2-3). Recursive
+   * search must never traverse them, even when the caller's own authorized root covers an ancestor.
+   */
+  readonly otherSeatSensitiveRoots?: readonly string[]
 }
 
 export interface ThreePartRefusal {
@@ -207,9 +212,13 @@ export function matchesCredentialPath(
   if (isSensitiveEnvBasename(base)) {
     return '.env secret file'
   }
-  // `<dshHome>/.credentials*` (or any `.credentials*` inside dshHome)
-  if (dshHomeCanonical !== undefined && inside(canonicalTarget, dshHomeCanonical) && base.startsWith('.credentials')) {
-    return 'DSH credentials file (<dshHome>/.credentials*)'
+  // `<dshHome>/.credentials*` anywhere below the DSH home — a `.credentials/<file>` directory was
+  // invisible to the old basename-only test (B2-P2-1).
+  if (dshHomeCanonical !== undefined && inside(canonicalTarget, dshHomeCanonical)) {
+    const relativePath = fold(canonicalTarget).slice(fold(dshHomeCanonical).length)
+    if (relativePath.split(/[/\\]+/u).some(segment => segment.startsWith('.credentials'))) {
+      return 'DSH credentials file (<dshHome>/.credentials*)'
+    }
   }
   if (userHomeCanonical !== undefined) {
     for (const entry of SENSITIVE_USER_ENTRIES) {
@@ -382,7 +391,9 @@ export function checkHardGuardSync(
       howToFix: '请简化工具参数结构后重试，或把 URL 放在顶层已知参数里。',
     })
   }
-  const hasHttpUrlArg = toolName.startsWith('mcp__')
+  // B2-P2-4: `read_mcp_resource` carries its URL in `uri`/`url`, so it uses the same outbound
+  // HTTP(S) argument check as `mcp__*` (a confidentialRead session must be hard-denied, not asked).
+  const hasHttpUrlArg = (toolName.startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(toolName))
     && urlScan.values.some(u => OUTBOUND_NETWORK_SCHEME_RE.test(normalizeUrlCandidate(u)) || isProtocolRelativeUrl(u))
 
   // 3b. Dual-mounted Lite-IFC session taint enforcement (BUG-620 + BUG-638 + requiresCleanOrigin backstop)
@@ -452,6 +463,19 @@ export function checkHardGuardSync(
   const allowedAttachmentSet = new Set(
     (ctx.allowedAttachmentPaths ?? []).map(p => fold(resolveCanonicalSync(p, ctx.sessionCwd))),
   )
+  // B2-P1-4: oversized dispatch replies spill into host-owned, classification-separated subtrees of
+  // `<dataDir>/shared/` (never the shared desk). External-tier seats can never read them and no seat
+  // may write them through raw file tools.
+  const dispatchSpillRoots = [
+    resolveCanonicalSync(join(dataDirCanonical, 'shared', 'dispatches'), ctx.sessionCwd),
+    resolveCanonicalSync(join(confidentialCanonical, 'dispatches'), ctx.sessionCwd),
+  ]
+  const otherSeatSensitiveRoots = (ctx.otherSeatSensitiveRoots ?? [])
+    .map(p => resolveCanonicalSync(p, ctx.sessionCwd))
+  const isDispatchSpillTarget = (canonicalPath: string): boolean =>
+    dispatchSpillRoots.some(root => inside(canonicalPath, root))
+  const dshHomeRuntimeRoots = ['skills', 'profiles', 'packs']
+    .map(dir => resolveCanonicalSync(join(dshHomeCanonical, dir), ctx.sessionCwd))
   const isHostOwnedAdvisorSkillDir = (canonicalPath: string): boolean => {
     if (!inside(canonicalPath, advisorsRootCanonical)) return false
     const rel = fold(canonicalPath).slice(fold(advisorsRootCanonical).length).replace(/^[/\\]+/u, '').replaceAll('\\', '/')
@@ -717,6 +741,37 @@ export function checkHardGuardSync(
           howToFix: '仅可访问本席目录、共享工作台或经主人显式授权的目录。',
         })
       }
+      // B2-P1-1 + B2-P2-3: recursive search over a parent collection/root must not traverse the
+      // nested `excludedRoots` of any collection or another seat's confidential authorized/knowledge
+      // roots. Those paths are excluded from `kb_search` and direct reads; grep/glob/verify (and
+      // local-fs MCP subtree arguments) must not become the side door around them.
+      // Both directions matter: a subtree target that is an ANCESTOR of a protected root would
+      // traverse it, and a target that is a DESCENDANT of (or equal to) that root would read it
+      // directly. Reading `corp/secret/payroll.md` with a parent `authorizedDirs` grant must not
+      // bypass a sibling confidential / excluded root.
+      const coversOrIsInside = (root: string): boolean => inside(root, canonical) || inside(canonical, root)
+      const coveredExcludedRoots = knowledgeCollections
+        .flatMap(col => col.excludedRoots ?? [])
+        .filter(coversOrIsInside)
+      const coveredSiblingRoots = otherSeatSensitiveRoots.filter(coversOrIsInside)
+      if (coveredExcludedRoots.length > 0 || coveredSiblingRoots.length > 0) {
+        return formatThreePartRefusal({
+          reason: `情报外联档严禁访问或递归检索知识库排除根、其他席位机密目录（或其祖先/子路径）（${rawPath}）。`,
+          impact: '已阻断通过 glob/grep/verify 或本地 MCP 子树参数绕过 excludedRoots 与他席机密授权目录围栏。',
+          howToFix: '请把检索目标收窄到允许集合内的具体子目录，避开 excludedRoots 与他席私有路径。',
+        })
+      }
+      // B2-P1-4: dispatch spill files live in host-owned subtrees of shared/, never on the shared
+      // desk; cabinet-external may neither read them nor traverse an ancestor that covers them.
+      if (ctx.seat.preset === 'cabinet-external'
+        && (isDispatchSpillTarget(canonical)
+          || (isSubtreeTool && dispatchSpillRoots.some(root => inside(root, canonical))))) {
+        return formatThreePartRefusal({
+          reason: `情报外联档严禁读取或递归检索宿主派单溢写目录（${rawPath}）。`,
+          impact: '已阻止外联席位读取内部派单回传的完整落盘内容。',
+          howToFix: '请由主理人摘录脱敏要点后转交，勿尝试读取 shared/dispatches 或机密派单溢写。',
+        })
+      }
       // Strict positive allowlist for external tier. Reads may reach the desk, this seat's own
       // directory and non-confidential shared notes; writes reach ONLY the desk and explicitly
       // read-write authorized dirs. The host's control plane (shared/*.json, cabinet.yaml,
@@ -767,6 +822,8 @@ export function checkHardGuardSync(
       const hostOwned =
         isControlPlaneTarget(canonical, foldedCanonical)
         || inside(canonical, join(dataDirCanonical, 'skills'))
+        || dispatchSpillRoots.some(root => inside(canonical, root))
+        || dshHomeRuntimeRoots.some(root => inside(canonical, root))
         || isHostOwnedAdvisorSkillDir(canonical)
         || (inside(canonical, join(dataDirCanonical, 'advisors')) && (caseFold
           ? /(?:soul|memory)\.md$/u.test(foldedCanonical)

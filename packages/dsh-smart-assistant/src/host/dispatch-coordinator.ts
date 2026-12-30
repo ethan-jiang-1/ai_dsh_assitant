@@ -866,7 +866,8 @@ export class DispatchCoordinator {
     const { deliveredBatch, sections, summary, envelope } = composeSettlementWakeupBatch({
       batch,
       liveRecordOf: (dispatchId, fallback) => this.kernel.dispatches.get(dispatchId) ?? fallback,
-      deskDir: this.ctx.cabinetHost.deskDir,
+      dataDir: this.ctx.cabinetHost.dataDir,
+      isConfidentialSeat: seatId => this.ctx.cabinetHost.getSeatById(seatId)?.clearance === 'confidential',
       warn: (msg) => { this.dispatchLog.warn(msg) },
     })
     if (sections.length === 0) {

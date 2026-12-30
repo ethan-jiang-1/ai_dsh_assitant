@@ -192,7 +192,7 @@ describe('Executive bilingual & adversarial corpus invariants (cabinet-core)', (
       r1: { item: '办公采购', note: '正常单行', amount: '500' },
     })
 
-    // 2. Consolidation: exact delete doesn't wipe sibling bullets; rewrite preserves `$&` literally.
+    // 2. Consolidation: delete/rewrite freeze conflicts instead of silently overwriting; both preserve `$&` literally.
     const baseMem = '- 研发预算上限 100 万\n- 市场预算保持稳定\n- 法务条款不变\n'
     const cons = parseAndApplyConsolidation({
       currentMemory: baseMem,
@@ -206,11 +206,13 @@ describe('Executive bilingual & adversarial corpus invariants (cabinet-core)', (
       sessionId: 'session-corpus-1',
       untrustedInput: false,
     })
-    expect(cons.nextMemory).not.toContain('研发预算上限')
+    // B3-P1-3: deletes are frozen conflicts; the standing line and its siblings stay intact.
+    expect(cons.nextMemory).toContain('研发预算上限 100 万')
     // BUG-699: a rewrite without `contradicts` freezes as a conflict; the literal text is preserved there.
     expect(cons.nextMemory).toContain('市场预算保持稳定')
     expect(cons.nextMemory).not.toContain('$& 120%')
     expect(cons.newConflicts.some(c => c.proposedClaim.includes('市场预算按 $& 120% 封顶'))).toBe(true)
+    expect(cons.newConflicts.some(c => c.proposedClaim === '[delete] 研发预算上限 100 万')).toBe(true)
     expect(cons.nextMemory).toContain('法务条款不变')
 
     // 3. Commitments round-trip with `<!--` / `-->` never loses `sourceSessionId`.

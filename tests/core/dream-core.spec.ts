@@ -753,7 +753,8 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
       )
     }
 
-    // BUG-932: delete removes ONLY the addressed bullet (never non-bullet prose), and append detects conflict.
+    // BUG-932 + B3-P1-3: delete is frozen as a conflict targeting ONLY the addressed bullet (never
+    // non-bullet prose), and append detects same-heading conflicts.
     const delRes = parseAndApplyConsolidation({
       rawOutput: JSON.stringify({ operations: [{ op: 'delete', targetText: 'Foo', importance: 0.5 }] }),
       currentMemory: '# M\n- Foo\nFoo\n',
@@ -761,7 +762,10 @@ describe('D1: pure core DREAM contract, dual-bucket retention & line-level undo'
       sessionId: 's1',
       untrustedInput: false,
     })
-    expect(delRes.nextMemory).toBe('# M\nFoo\n')
+    expect(delRes.nextMemory).toBe('# M\n- Foo\nFoo\n')
+    expect(delRes.newConflicts).toHaveLength(1)
+    expect(delRes.newConflicts[0]?.existingClaim).toBe('Foo')
+    expect(delRes.newConflicts[0]?.proposedClaim).toBe('[delete] Foo')
     const appendConflict = parseAndApplyConsolidation({
       rawOutput: JSON.stringify({ operations: [{ op: 'append', text: '**报告格式**：Markdown 表格', importance: 0.7 }] }),
       currentMemory: '# M\n- **报告格式**：PDF 文档\n',

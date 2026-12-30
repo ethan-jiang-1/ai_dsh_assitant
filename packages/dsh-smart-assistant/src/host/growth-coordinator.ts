@@ -31,17 +31,23 @@ import type { CabinetRouteErrorCode } from '../shared/cabinet-routes-contract.ts
 import { SafeBoundaryFs, asRelativePath, readValueOrAbsent, describeFailure, openExistingBoundaryOrAbsent, openRealDirectoryBoundary } from '../core/safety/index.ts'
 import { parseSkillFrontmatterMeta, resolvePrimarySeat, resolveSkillMetadataFile } from '../core/roster/index.ts'
 import { classifyIngestSourceKind, deriveIngestTrust, inspectKnowledgeDocumentReadability, resolveKnowledgeIngestTarget } from '../core/knowledge/index.ts'
-import { applyFailureModePatch, applyRuleProposalOnDisk, applySkillProposalOnDisk, createGrowthProposalId, exportDesensitizedSkillsBundle, extractKnowledgeGapCandidates, findSupersededKnowledgeFile, lintSkillProposal, loadGrowthProposals, loadGrowthTelemetry, pruneLearnedSkillOnDisk, recordGrowthHit, recordGrowthNegativeFeedback, recordKnowledgeGap, resolveContainedSkillFilePath, resolveSkillProposalRelPath, revertRuleProposalOnDisk, revertSkillProposalOnDisk, runSleepSynthesis, saveGrowthProposals, allowedGrowthActions, selectActiveGrowthProposals, slugifySkillName, toggleGoldenDeliverable } from '../core/growth/index.ts'
-import { loadMemoryProposals } from '../core/brain/index.ts'
+import { applyFailureModePatch, applyRuleProposalOnDisk, applySkillProposalOnDisk, createGrowthProposalId, exportDesensitizedSkillsBundle, extractKnowledgeGapCandidates, findSupersededKnowledgeFile, lintSkillProposal, loadGrowthProposals, loadGrowthTelemetry, pruneLearnedSkillOnDisk, recordGrowthHit, recordGrowthHits, recordGrowthNegativeFeedback, recordKnowledgeGap, resolveContainedSkillFilePath, resolveSkillProposalRelPath, revertRuleProposalOnDisk, revertSkillProposalOnDisk, runSleepSynthesis, saveGrowthProposals, allowedGrowthActions, selectActiveGrowthProposals, slugifySkillName, stripInvisibleControls, toggleGoldenDeliverable } from '../core/growth/index.ts'
+import { findConflictingLine, loadMemoryProposals, revertMemoryBullet } from '../core/brain/index.ts'
+import { addDreamSuppression, loadDreamSuppressions, sha256TextHex } from '../core/dream/index.ts'
 import type { ReadResult } from '../core/safety/index.ts'
 import type { KnowledgeGapCandidate, SleepCorrectionSample } from '../core/growth/index.ts'
+import type { RuleGrowthProposalRecord } from '../core/growth/index.ts'
 import type { CabinetPresetId, GrowthProposalOrigin, GrowthProposalRecord, GrowthTelemetryStore, KnowledgeClassification, KnowledgeGrowthProposalRecord, KnowledgeTrust, MatterRecord, SeatSpec, SkillGrowthProposalRecord } from '../core/types.ts'
 import {
   ingestFileIntoKnowledgeDir,
+  isDeliverableProvenanceLedgerUnreadable,
+  readHostDeliverableProvenance,
   resolveAndReadFencedDeliverableTarget,
   rollbackIngestedKnowledgeFile,
 } from './host-fs-gateway.ts'
 import { cabinetLogger, getOptionalCtxService } from './observability.ts'
+import { openBrainBoundary, readBrainFile } from './routes/shared.ts'
+import type { MemoryWriteFacade } from './memory-write-facade.ts'
 import type { CabinetHostService } from './service.ts'
 
 const COMMON_GROWTH_OUTPUT_PROPS = {
@@ -85,6 +91,7 @@ export interface ListedCabinetSkill {
   readonly negativeCount: number
   readonly updatedAtMs?: number
   readonly relPath?: string
+  readonly contentSha256?: string
 }
 
 export interface DeliverableActionCoord {
@@ -177,13 +184,11 @@ export class CabinetGrowthCoordinator {
         const text = result.content.map(b => (b.type === 'text' ? b.text : '')).join('\n')
         const matches = [...text.matchAll(/^- \[([^\]]+)\]\s+([^:\n]+):L\d+/gmu)]
         if (matches.length > 0) {
+          const hitKeys = matches.slice(0, 6).map(m => `${m[1]}:${m[2]}`)
           void this.host.writeQueue.run('brain:all', () => {
-            for (const m of matches.slice(0, 6)) {
-              const res = recordGrowthHit(this.host.dataDir, 'knowledge', `${m[1]}:${m[2]}`)
-              if (res.kind !== 'ok') {
-                cabinetLogger(this.ctx, 'growth').warn(`telemetry kb hit skipped: growth-telemetry.json is ${res.kind}`)
-                break
-              }
+            const res = recordGrowthHits(this.host.dataDir, 'knowledge', hitKeys)
+            if (res.kind !== 'ok') {
+              cabinetLogger(this.ctx, 'growth').warn(`telemetry kb hit skipped: growth-telemetry.json is ${res.kind}`)
             }
           }).catch((err: unknown) => {
             cabinetLogger(this.ctx, 'growth').warn(`telemetry kb hit failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -231,7 +236,9 @@ export class CabinetGrowthCoordinator {
       const ev = asEventRecord(rawEv)
       if (ev.type !== 'user/message') continue
       const sourceKind = (ev.data as { readonly source?: { readonly kind?: unknown } } | undefined)?.source?.kind
-      if (sourceKind !== undefined && sourceKind !== 'user') continue
+      // Fail closed: only a direct human utterance may seed sleep synthesis; a missing source
+      // kind is not implicitly the principal (BUG-699 parity).
+      if (sourceKind !== 'user') continue
       const content = (ev.data as { readonly content?: unknown } | undefined)?.content
       const text = typeof content === 'string'
         ? content
@@ -248,7 +255,7 @@ export class CabinetGrowthCoordinator {
           sessionId: sid,
           text: trimmed,
           scope: seat.id,
-          untrustedContext: taint.untrustedInput,
+          untrustedContext: taint.untrustedInput || seat.preset === 'cabinet-external',
           ...(confidentialContext ? { confidentialContext: true } : {}),
         })
       }
@@ -349,9 +356,14 @@ export class CabinetGrowthCoordinator {
    */
   private sleepInputSkills(): readonly ListedCabinetSkill[] {
     const seats = new Map(this.host.getManifest().seats.map(s => [s.id, s]))
+    const sealedSeatIds = new Set(
+      [...seats.values()].filter(seat => seat.preset === 'cabinet-sealed').map(seat => seat.id),
+    )
     return this.listCabinetSkills().filter((skill) => {
-      if (skill.scope !== 'seat') return true
+      // Any scope: a shared skill restricted to cabinet-sealed tiers/seats must never feed synthesis.
       if ((skill.tiers ?? []).includes('cabinet-sealed')) return false
+      if (skill.seats !== undefined && skill.seats.length > 0 && skill.seats.every(id => sealedSeatIds.has(id))) return false
+      if (skill.scope !== 'seat') return true
       const owner = skill.ownerSeatId === undefined ? undefined : seats.get(skill.ownerSeatId)
       if (owner === undefined || owner.disabled === true) return false
       return owner.preset !== 'cabinet-sealed'
@@ -454,9 +466,9 @@ export class CabinetGrowthCoordinator {
     readonly slug?: string
     readonly description: string
     readonly body: string
-    readonly mode?: 'create' | 'patch'
+    readonly mode?: string
     readonly failureMode?: string
-    readonly scope?: 'shared' | 'seat'
+    readonly scope?: string
     readonly targetSeatId?: string
     readonly tiers?: readonly CabinetPresetId[]
     readonly origin?: GrowthProposalOrigin
@@ -468,22 +480,73 @@ export class CabinetGrowthCoordinator {
     }
     const primary = resolvePrimarySeat(this.host.getManifest())
     const isPrimary = primary !== undefined && input.callerSeat.id === primary.id
-    const requestedScope = input.scope === 'shared' && isPrimary ? 'shared' : 'seat'
-    const resolvedTargetScope = requestedScope === 'shared'
-      ? 'shared'
-      : (isPrimary && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
-        ? input.targetSeatId
-        : input.callerSeat.id)
-
+    if (input.scope !== undefined && input.scope !== 'shared' && input.scope !== 'seat') {
+      return { ok: false, error: 'scope must be "shared" or "seat".' }
+    }
+    if (input.mode !== undefined && input.mode !== 'create' && input.mode !== 'patch') {
+      return { ok: false, error: 'mode must be "create" or "patch".' }
+    }
+    if (input.targetSeatId !== undefined && input.targetSeatId.trim() === '') {
+      return { ok: false, error: 'targetSeatId must not be empty when provided.' }
+    }
+    const requestedTargetSeatId = input.targetSeatId !== undefined ? input.targetSeatId.trim() : undefined
+    if (requestedTargetSeatId !== undefined && this.host.getSeatById(requestedTargetSeatId) === undefined) {
+      return { ok: false, error: `Unknown targetSeatId "${requestedTargetSeatId}".` }
+    }
+    if (input.scope === 'shared' && !isPrimary) {
+      return { ok: false, error: 'Only the primary seat may propose a shared skill.' }
+    }
+    if (!isPrimary && requestedTargetSeatId !== undefined && requestedTargetSeatId !== input.callerSeat.id) {
+      return { ok: false, error: 'Only the primary seat may propose a skill for another seat.' }
+    }
+    if (input.scope === 'shared' && requestedTargetSeatId !== undefined) {
+      return { ok: false, error: 'targetSeatId cannot be combined with scope "shared".' }
+    }
+    const requestedScope: 'shared' | 'seat' = input.scope === 'shared' ? 'shared' : 'seat'
+    const resolvedTargetScope = requestedScope === 'shared' ? 'shared' : (requestedTargetSeatId ?? input.callerSeat.id)
+    const targetSeat = resolvedTargetScope === 'shared' ? undefined : this.host.getSeatById(resolvedTargetScope)
+    if (resolvedTargetScope !== 'shared' && targetSeat === undefined) {
+      return { ok: false, error: `Unknown target seat "${resolvedTargetScope}".` }
+    }
     const taint = input.sessionId !== undefined
       ? this.host.effectiveSessionTaint(input.sessionId)
       : { untrustedInput: false, confidentialRead: false }
+    const callerConfidential = taint.confidentialRead || input.callerSeat.preset === 'cabinet-sealed'
+    const callerUntrusted = taint.untrustedInput || input.callerSeat.preset === 'cabinet-external'
+    // Tier taint is inherent to the caller preset, not only the session taint ledger:
+    // sealed/external callers may only write back into their own tier, and confidentialRead cannot
+    // cross into `shared` or a `cabinet-external` seat.
+    if (callerConfidential && (requestedScope === 'shared' || targetSeat?.preset !== 'cabinet-sealed')) {
+      return { ok: false, error: 'Confidential-tier callers may only propose skills to a cabinet-sealed target seat.' }
+    }
+    if (input.callerSeat.preset === 'cabinet-external' && (requestedScope === 'shared' || targetSeat?.preset !== 'cabinet-external')) {
+      return { ok: false, error: 'External-tier callers may only propose skills to a cabinet-external target seat.' }
+    }
+    if (callerUntrusted && requestedScope === 'shared') {
+      return { ok: false, error: 'Untrusted-context callers cannot propose a shared skill; propose a seat-scoped skill for principal review instead.' }
+    }
     const slug = input.slug !== undefined && input.slug.trim() !== ''
       ? slugifySkillName(input.slug, 'playbook')
       : slugifySkillName(input.title, 'playbook')
     const mode: 'create' | 'patch' = input.mode === 'patch' ? 'patch' : 'create'
+    const bundledSlugs = new Set(
+      this.listCabinetSkills().filter(skill => skill.scope === 'bundled').map(skill => skill.slug),
+    )
+    if (bundledSlugs.has(slug)) {
+      return { ok: false, error: `Skill slug "${slug}" collides with a bundled cabinet skill; choose another slug.` }
+    }
 
     if (mode === 'patch') {
+      const failureMode = input.failureMode?.trim() || input.body.trim()
+      const lint = lintSkillProposal({
+        name: slug,
+        title: input.title,
+        description: input.description,
+        body: input.body.trim() || failureMode,
+        failureMode,
+        untrustedContext: callerUntrusted,
+      })
+      if (!lint.ok) return { ok: false, error: lint.reason }
       const rel = resolveSkillProposalRelPath(resolvedTargetScope, slug)
       if (resolveContainedSkillFilePath(this.host.dataDir, rel) === undefined) {
         return { ok: false, error: `Cannot patch skill "${slug}": target path is invalid or traverses a symlink.` }
@@ -501,8 +564,7 @@ export class CabinetGrowthCoordinator {
       }
       if (existingRead.kind !== 'ok') throw new Error(describeFailure(existingRead) ?? `cannot read skill "${slug}"`)
       const existing = existingRead.value
-      const fm = input.failureMode?.trim() || input.body.trim()
-      const dryRun = applyFailureModePatch(existing, fm, { untrustedContext: taint.untrustedInput })
+      const dryRun = applyFailureModePatch(existing, failureMode, { untrustedContext: taint.untrustedInput })
       if (!dryRun.ok) return { ok: false, error: dryRun.reason }
       if (!dryRun.changed) return { ok: false, error: `Skill "${slug}" already contains that failure mode guard.` }
     } else {
@@ -511,7 +573,7 @@ export class CabinetGrowthCoordinator {
         title: input.title,
         description: input.description,
         body: input.body,
-        untrustedContext: taint.untrustedInput,
+        untrustedContext: callerUntrusted,
       })
       if (!lint.ok) return { ok: false, error: lint.reason }
     }
@@ -528,8 +590,8 @@ export class CabinetGrowthCoordinator {
       summary: mode === 'patch'
         ? `给打法「${input.title.trim() || slug}」新增避坑红线`
         : input.description.trim().slice(0, 140),
-      untrustedContext: taint.untrustedInput,
-      confidentialContext: taint.confidentialRead,
+      untrustedContext: callerUntrusted,
+      confidentialContext: callerConfidential,
       ...(input.evidence !== undefined && input.evidence.length > 0 ? { evidence: input.evidence } : {}),
       skillSlug: slug,
       skillDescription: input.description.trim(),
@@ -703,6 +765,33 @@ export class CabinetGrowthCoordinator {
     // KB without ever reading it first.
     const sourceConfidential = this.host.isConfidentialReadTarget(input.sourceAbsPath, this.host.deskDir, input.callerSeat.id)
     const sourceUntrusted = this.host.isUntrustedReadTarget(input.sourceAbsPath, this.host.deskDir, input.callerSeat)
+    // T7 (B3-P0-1): a deliverable's provenance can carry confidential/external authorship even
+    // when the calling session and the source path look clean.
+    let provenanceConfidential = false
+    let provenanceUntrusted = false
+    let provenanceUncertain = false
+    if (input.sourceKind === 'deliverable') {
+      // A present-but-corrupt provenance ledger must never look like "no attribution": treat the
+      // deliverable as both confidential and untrusted so it stays pending and never auto-applies.
+      provenanceUncertain = isDeliverableProvenanceLedgerUnreadable(this.host.dataDir)
+      const relToDesk = relative(this.host.deskDir, input.sourceAbsPath).replaceAll('\\', '/')
+      const segments = relToDesk.split('/')
+      const provenanceDir = segments[0] === 'deliverables' && segments.length >= 2
+        ? `deliverables/${segments[1]}`
+        : undefined
+      const provenance = provenanceDir === undefined
+        ? undefined
+        : readHostDeliverableProvenance(this.host.dataDir, provenanceDir)
+      if (provenance !== undefined) {
+        const ids = [provenance.creatorSeatId, ...provenance.contributorSeatIds].filter((id): id is string => id !== undefined)
+        for (const seatId of ids) {
+          const seat = this.host.getSeatById(seatId)
+          if (seat === undefined) continue
+          if (seat.preset === 'cabinet-sealed' || seat.clearance === 'confidential') provenanceConfidential = true
+          if (seat.preset === 'cabinet-external') provenanceUntrusted = true
+        }
+      }
+    }
 
     const requestedClass: KnowledgeClassification = input.classification
       ?? (targetScope !== 'shared' && targetSeat.clearance === 'confidential' ? 'confidential' : 'internal')
@@ -719,7 +808,7 @@ export class CabinetGrowthCoordinator {
     }
     // Lite-IFC guard (BUG-640): never allow a confidential-tainted session (or sealed deliverable) to
     // auto-apply into shared non-confidential KB, an external/internal seat, or another seat's KB without explicit human confirm.
-    const sourceMayCarryConfidential = taint.confidentialRead || sourceConfidential
+    const sourceMayCarryConfidential = taint.confidentialRead || sourceConfidential || provenanceConfidential || provenanceUncertain
       || (input.sourceKind === 'deliverable' && input.callerSeat.preset === 'cabinet-sealed')
     const confidentialLeakRisk = sourceMayCarryConfidential && (
       requestedClass !== 'confidential'
@@ -733,7 +822,8 @@ export class CabinetGrowthCoordinator {
       // A principal-initiated HTTP ingest (the panel's "ingest inbox/deliverable" action) is an
       // explicit vouching act — the BUG-665 contract keeps that drop curated. Only a model-side
       // clean-session ingest gains untrusted trust from an inbox/attachment source path.
-      sessionUntrusted: taint.untrustedInput || (sourceUntrusted && input.principalInitiated !== true),
+      sessionUntrusted: taint.untrustedInput || (sourceUntrusted && input.principalInitiated !== true)
+        || provenanceUntrusted || provenanceUncertain,
       // BUG-665: the author's tier applies to every source kind, not only `deliverable`.
       authorPreset: input.callerSeat.preset,
       sourceKind: input.sourceKind,
@@ -755,7 +845,10 @@ export class CabinetGrowthCoordinator {
       }
     }
     const ingestTarget = target.target
-    const shouldApplyNow = input.confirm === true && !taint.untrustedInput && !confidentialLeakRisk
+    // T7 (B3-P0-1): a non-principal ingest with untrusted provenance/author trust must never
+    // auto-apply (or archive an old curated document); it goes to the pending confirmation queue.
+    const untrustedRisk = taint.untrustedInput || authoriallyUntrusted || provenanceUntrusted || provenanceUncertain || effectiveTrust === 'external-untrusted'
+    const shouldApplyNow = input.confirm === true && !confidentialLeakRisk && (input.principalInitiated === true || !untrustedRisk)
 
     const proposal = await this.host.writeQueue.run('brain:all', () => {
       if (input.signal?.aborted) {
@@ -773,6 +866,7 @@ export class CabinetGrowthCoordinator {
       let writtenRelPath: string | undefined
       let archivedAbsPath: string | undefined
       let archivedRelPath: string | undefined
+      let appliedSupersededRelPath: string | undefined
       if (shouldApplyNow) {
         const res = ingestFileIntoKnowledgeDir({
           sourceCanonicalPath: input.sourceAbsPath,
@@ -795,6 +889,7 @@ export class CabinetGrowthCoordinator {
         // BUG-989: never unlink a pre-existing knowledge file on rollback when dedupe hit without writing.
         writtenAbsPath = res.deduped === true ? undefined : res.targetAbsPath
         writtenRelPath = relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/')
+        appliedSupersededRelPath = res.supersededRelPath
         if (res.archivedAbsPath !== undefined) {
           archivedAbsPath = res.archivedAbsPath
           archivedRelPath = relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/')
@@ -814,8 +909,8 @@ export class CabinetGrowthCoordinator {
         summary: shouldApplyNow
           ? `已存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块）`
           : `待确认存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块${superseded ? `，将归档旧版 ${superseded}` : ''}）`,
-        untrustedContext: taint.untrustedInput || authoriallyUntrusted,
-        confidentialContext: confidentialLeakRisk || taint.confidentialRead,
+        untrustedContext: taint.untrustedInput || authoriallyUntrusted || provenanceUntrusted || provenanceUncertain,
+        confidentialContext: sourceMayCarryConfidential,
         sourceFileName: input.fileName,
         sourceKind: input.sourceKind,
         sourceRef: input.sourceAbsPath,
@@ -823,7 +918,9 @@ export class CabinetGrowthCoordinator {
         targetCollectionId: ingestTarget.collectionId,
         classification: requestedClass,
         trust: effectiveTrust,
-        ...(superseded !== undefined ? { supersededRelPath: superseded } : {}),
+        ...(shouldApplyNow
+          ? (appliedSupersededRelPath !== undefined ? { supersededRelPath: appliedSupersededRelPath } : {})
+          : (superseded !== undefined ? { supersededRelPath: superseded } : {})),
         ...(archivedRelPath !== undefined ? { archivedRelPath } : {}),
         ...(writtenRelPath !== undefined ? { writtenRelPath } : {}),
         ...(input.supersedeOld !== undefined ? { supersedeOld: input.supersedeOld } : {}),
@@ -884,7 +981,7 @@ export class CabinetGrowthCoordinator {
     | { readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] }
     | { readonly ok: false; readonly statusCode?: number; readonly errorCode?: CabinetRouteErrorCode; readonly error: string }
   > {
-    return this.host.writeQueue.run('brain:all', () => {
+    return this.host.writeQueue.run('brain:all', async () => {
       const listRes = loadGrowthProposals(this.host.dataDir)
       if (listRes.kind !== 'ok') {
         return { ok: false as const, statusCode: 500, error: `growth-proposals.json is ${listRes.kind}; refusing to modify it` }
@@ -925,15 +1022,43 @@ export class CabinetGrowthCoordinator {
         }
       }
 
+      const hasDreamSuppressionKey = target.dreamRunId !== undefined && target.opKey !== undefined
+      const suppressionLedgerError = (): string | undefined => {
+        if (!hasDreamSuppressionKey) return undefined
+        const sup = loadDreamSuppressions(this.host.dataDir)
+        if (sup.kind !== 'ok' && sup.kind !== 'absent') {
+          return `suppressions.json is ${sup.kind}; refusing to modify a DREAM-origin growth proposal.`
+        }
+        return undefined
+      }
+      const suppressAfterLifecycle = (reason: 'dismissed' | 'reverted'): void => {
+        if (target.dreamRunId !== undefined && target.opKey !== undefined) {
+          addDreamSuppression(this.host.dataDir, target.opKey, reason)
+        }
+      }
+      if (decision !== 'confirm') {
+        const blocked = suppressionLedgerError()
+        if (blocked !== undefined) return { ok: false as const, statusCode: 409, error: blocked }
+      }
+
       if (decision === 'dismiss') {
         const nextRec: GrowthProposalRecord = { ...target, status: 'dismissed', resolvedAt: new Date().toISOString() }
         const nextList = list.map((r, i) => (i === idx ? nextRec : r))
         saveGrowthProposals(this.host.dataDir, nextList)
+        suppressAfterLifecycle('dismissed')
         return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
       }
 
       if (target.kind === 'skill') {
         if (decision === 'confirm') {
+          const targetSlug = target.skillSlug ?? slugifySkillName(target.title)
+          if (this.listCabinetSkills().some(skill => skill.scope === 'bundled' && skill.slug === targetSlug)) {
+            return {
+              ok: false as const,
+              statusCode: 409,
+              error: `Skill slug "${targetSlug}" collides with a bundled cabinet skill; refusing to shadow it.`,
+            }
+          }
           const applied = applySkillProposalOnDisk(this.host.dataDir, target, edits)
           if (!applied.ok) return { ok: false as const, statusCode: 400, error: applied.reason }
           const nextList = list.map((r, i) => (i === idx ? applied.record : r))
@@ -949,6 +1074,7 @@ export class CabinetGrowthCoordinator {
         if (!reverted.ok) return { ok: false as const, statusCode: 409, error: reverted.reason }
         const nextList = list.map((r, i) => (i === idx ? reverted.record : r))
         saveGrowthProposals(this.host.dataDir, nextList)
+        suppressAfterLifecycle('reverted')
         this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
         return { ok: true as const, record: reverted.record, proposals: selectActiveGrowthProposals(nextList) }
       }
@@ -1037,22 +1163,119 @@ export class CabinetGrowthCoordinator {
         if (!res.ok) return { ok: false as const, statusCode: 409, error: res.reason }
         const nextList = list.map((r, i) => (i === idx ? res.record : r))
         saveGrowthProposals(this.host.dataDir, nextList)
+        if (decision === 'revert') suppressAfterLifecycle('reverted')
         this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
         return { ok: true as const, record: res.record, proposals: selectActiveGrowthProposals(nextList) }
       }
 
       if (target.kind === 'rule') {
-        const res = decision === 'confirm'
-          ? applyRuleProposalOnDisk(this.host.dataDir, target)
-          : revertRuleProposalOnDisk(this.host.dataDir, target)
-        if (!res.ok) return { ok: false as const, statusCode: 409, error: res.reason }
-        const nextList = list.map((r, i) => (i === idx ? res.record : r))
+        const facade: MemoryWriteFacade | undefined = this.ctx.get('cabinetMemoryWrites')
+        const relPath = target.writtenRelPath ?? target.targetFile ?? 'shared/MEMORY.md'
+        if (relPath !== 'shared/MEMORY.md' && relPath !== 'USER.md') {
+          return { ok: false as const, statusCode: 409, error: `Unsupported rule target file "${relPath}".` }
+        }
+        if (facade === undefined) {
+          const fallback = decision === 'confirm'
+            ? applyRuleProposalOnDisk(this.host.dataDir, target)
+            : revertRuleProposalOnDisk(this.host.dataDir, target)
+          if (!fallback.ok) return { ok: false as const, statusCode: 409, error: fallback.reason }
+          const nextList = list.map((r, i) => (i === idx ? fallback.record : r))
+          saveGrowthProposals(this.host.dataDir, nextList)
+          if (decision === 'revert') suppressAfterLifecycle('reverted')
+          this.host.refreshSeatSnapshot(
+            undefined,
+            decision === 'confirm' ? `已确认跨席口径对齐：${target.title}` : `已撤回跨席口径对齐：${target.title}`,
+          )
+          return { ok: true as const, record: fallback.record, proposals: selectActiveGrowthProposals(nextList) }
+        }
+        const readRuleContent = ():
+          | { readonly ok: true; readonly content: string }
+          | { readonly ok: false; readonly statusCode: number; readonly error: string } => {
+          const boundary = openBrainBoundary(this.host, true)
+          if (boundary.kind !== 'ok') {
+            return {
+              ok: false,
+              statusCode: boundary.kind === 'escaped' ? 403 : 500,
+              error: describeFailure(boundary) ?? 'cabinet data directory unavailable.',
+            }
+          }
+          const read = readBrainFile(boundary, relPath)
+          if (read.kind === 'refused') return { ok: false, statusCode: read.status, error: read.error }
+          return { ok: true, content: read.kind === 'absent' ? '' : read.content }
+        }
+        if (decision === 'confirm') {
+          const rawLine = stripInvisibleControls(target.lineText ?? target.summary).replace(/^[-*•]\s+/u, '').trim()
+          if (rawLine === '') return { ok: false as const, statusCode: 409, error: 'Rule proposal lineText is empty.' }
+          const read = readRuleContent()
+          if (!read.ok) return { ok: false as const, statusCode: read.statusCode, error: read.error }
+          const prevContent = read.content
+          // BUG-971 parity: never let a rule silently supersede a same-heading standing line.
+          const conflicting = findConflictingLine(prevContent, rawLine)
+          if (conflicting !== undefined) {
+            return {
+              ok: false as const,
+              statusCode: 409,
+              errorCode: 'conflict',
+              error: `Rule conflicts with an existing memory line under the same heading: "${conflicting}".`,
+            }
+          }
+          const tracked = await facade.applyOperation({
+            canonicalKey: relPath,
+            sourceKind: 'manual_edit',
+            operation: 'append',
+            bullet: rawLine,
+            untrustedContext: target.untrustedContext,
+            summary: `${relPath}: ${rawLine}`,
+            lockHeld: true,
+          })
+          if (!tracked.ok) {
+            return { ok: false as const, statusCode: tracked.status === 422 ? 422 : 409, error: tracked.error }
+          }
+          const nextRec: RuleGrowthProposalRecord = {
+            ...target,
+            status: 'applied',
+            resolvedAt: new Date().toISOString(),
+            writtenRelPath: relPath,
+            appliedBullet: tracked.normalizedBullet ?? rawLine,
+            ...(tracked.changed ? {} : { appliedNoop: true }),
+            ...(tracked.replacedLine !== undefined ? { previousLine: tracked.replacedLine } : {}),
+            previousContent: prevContent,
+          }
+          const nextList = list.map((r, i) => (i === idx ? nextRec : r))
+          saveGrowthProposals(this.host.dataDir, nextList)
+          this.host.refreshSeatSnapshot(undefined, `已确认跨席口径对齐：${target.title}`)
+          return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
+        }
+        // revert
+        if (target.appliedNoop !== true) {
+          const bullet = target.appliedBullet
+            ?? stripInvisibleControls(target.lineText ?? target.summary).replace(/^[-*•]\s+/u, '').trim()
+          if (bullet === '') return { ok: false as const, statusCode: 409, error: 'Rule proposal lacks appliedBullet text for revert.' }
+          const read = readRuleContent()
+          if (!read.ok) return { ok: false as const, statusCode: read.statusCode, error: read.error }
+          const currentContent = read.content
+          const reverted = revertMemoryBullet(currentContent, bullet, target.previousLine)
+          if (!reverted.removed) {
+            return { ok: false as const, statusCode: 409, error: `Rule bullet is no longer present in ${relPath}; nothing to revert.` }
+          }
+          const tracked = await facade.applyOperation({
+            canonicalKey: relPath,
+            sourceKind: 'manual_edit',
+            operation: 'delete',
+            precomputedNextText: reverted.nextText,
+            summary: `${relPath}: revert rule ${bullet}`,
+            lockHeld: true,
+          })
+          if (!tracked.ok) {
+            return { ok: false as const, statusCode: tracked.status === 422 ? 422 : 409, error: tracked.error }
+          }
+        }
+        const nextRec: RuleGrowthProposalRecord = { ...target, status: 'reverted', resolvedAt: new Date().toISOString() }
+        const nextList = list.map((r, i) => (i === idx ? nextRec : r))
         saveGrowthProposals(this.host.dataDir, nextList)
-        this.host.refreshSeatSnapshot(
-          undefined,
-          decision === 'confirm' ? `已确认跨席口径对齐：${target.title}` : `已撤回跨席口径对齐：${target.title}`,
-        )
-        return { ok: true as const, record: res.record, proposals: selectActiveGrowthProposals(nextList) }
+        suppressAfterLifecycle('reverted')
+        this.host.refreshSeatSnapshot(undefined, `已撤回跨席口径对齐：${target.title}`)
+        return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
       }
 
       return { ok: false as const, statusCode: 409, error: `Action "${decision}" is not supported for proposal kind "${target.kind}".` }
@@ -1137,6 +1360,7 @@ export class CabinetGrowthCoordinator {
           negativeCount: stats?.negativeCount ?? 0,
           updatedAtMs,
           ...(relPath !== undefined ? { relPath } : {}),
+          contentSha256: sha256TextHex(raw),
         })
       }
     }
@@ -1152,14 +1376,14 @@ export class CabinetGrowthCoordinator {
     const sid = String(agent.id)
     return defineTool({
       name: 'propose_skill',
-      description: 'Propose a reusable self-contained advisor playbook (`SKILL.md`) or patch an existing skill with a Known Failure Mode guard. Always creates a human-reviewed pending proposal card (never silently writes instructions). Put both WHAT the skill does and WHEN to trigger it inside `description` (<= 500 chars) because DSH publishes only name + description to the model.',
+      description: 'Propose a reusable self-contained advisor playbook (`SKILL.md`) or patch an existing skill with a Known Failure Mode guard. Always creates a human-reviewed pending proposal card (never silently writes instructions). Put both WHAT the skill does and WHEN to trigger it inside `description` (<= 300 chars) because DSH publishes only name + description to the model.',
       parameters: {
-        title: { type: 'string', required: true, description: 'Human-readable skill title stored in metadata.title.' },
+        title: { type: 'string', required: true, description: 'Human-readable skill title stored in metadata.title (<= 80 chars).' },
         slug: { type: 'string', description: 'Optional ASCII kebab-case slug (auto-generated if omitted).' },
-        description: { type: 'string', required: true, description: 'Concise trigger + purpose statement (<= 500 chars) — must state WHEN to load this skill.' },
-        body: { type: 'string', required: true, description: 'Self-contained step-by-step instructions (<= 120 lines).' },
+        description: { type: 'string', required: true, description: 'Concise trigger + purpose statement (<= 300 chars) — must state WHEN to load this skill.' },
+        body: { type: 'string', required: true, description: 'Self-contained step-by-step instructions (<= 120 lines and <= 8000 chars).' },
         mode: { type: 'string', description: '"create" (default) or "patch" to add a Known Failure Mode guard to an existing skill.' },
-        failureMode: { type: 'string', description: 'Single concise failure-mode guard bullet when mode="patch".' },
+        failureMode: { type: 'string', description: 'Single concise failure-mode guard bullet when mode="patch" (<= 600 chars).' },
         scope: { type: 'string', description: 'Target scope: "seat" (default, advisor-private) or "shared" (primary seat only).' },
         targetSeatId: { type: 'string', description: 'Optional target seat id when called from the primary seat.' },
       },

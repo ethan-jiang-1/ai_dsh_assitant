@@ -1,18 +1,21 @@
 /**
  * Pure & IO-bounded dispatch settlement batching and spillover helpers extracted from `dispatch-coordinator.ts`.
  *
- * Handles oversized reply spillover (`> DISPATCH_SPILLOVER_INLINE_CHARS` into `<deskDir>/.cabinet-dispatches/`),
- * untrusted external wrapping, and `[CABINET_DISPATCH_RESULT]` wakeup envelope composition.
+ * Handles oversized reply spillover (`> DISPATCH_SPILLOVER_INLINE_CHARS`) into the host-owned
+ * classification-separated delivery store under `<dataDir>/shared/`, untrusted external wrapping,
+ * and `[CABINET_DISPATCH_RESULT]` wakeup envelope composition.
  *
  * @module dsh-smart-assistant/host/dispatch-settlement
  */
 import { join } from 'node:path'
-import { atomicWriteFileSync } from '../core/safety/index.ts'
+import { asRelativePath, describeFailure, openExistingBoundaryOrAbsent } from '../core/safety/index.ts'
 import { DISPATCH_SPILLOVER_INLINE_CHARS, formatBoundedDispatchReply, wrapUntrustedExternalContent } from '../core/ifc/index.ts'
 import type { PendingSettlementEntry } from '../core/roster/index.ts'
 import type { DispatchRecord } from '../core/types.ts'
 
 export type PendingSettlement = PendingSettlementEntry
+/** Physical spill bucket for an oversized dispatch reply (B2-P1-4). */
+export type DispatchSpillClass = 'confidential' | 'untrusted' | 'clean'
 
 export interface ComposedSettlementWakeup {
   readonly deliveredBatch: readonly PendingSettlement[]
@@ -21,26 +24,42 @@ export interface ComposedSettlementWakeup {
   readonly envelope: string
 }
 
+/** Host-owned relative location of one spill file; never under the shared desk. */
+function spillRelPath(dispatchId: string, spillClass: DispatchSpillClass): string {
+  const safeId = dispatchId.replace(/[^A-Za-z0-9._-]/gu, '_')
+  if (spillClass === 'confidential') return `shared/confidential/dispatches/${safeId}.md`
+  if (spillClass === 'untrusted') return `shared/dispatches/untrusted/${safeId}.md`
+  return `shared/dispatches/${safeId}.md`
+}
+
 /**
- * Persist oversized dispatch replies into `<deskDir>/.cabinet-dispatches/<id>.md` and return a bounded excerpt.
+ * Persist an oversized dispatch reply into the host-owned spill bucket under `<dataDir>/shared/`
+ * through `SafeBoundaryFs` (symlink-refusing, pre-planted-link safe) and return a bounded excerpt
+ * pointing at the canonical absolute address the caller can read.
  */
 export function spillOversizedDispatchReply(
-  deskDir: string,
+  dataDir: string,
   dispatchId: string,
   rawReply: string,
+  spillClass: DispatchSpillClass,
   warn: (message: string) => void,
 ): string {
   if (rawReply.length <= DISPATCH_SPILLOVER_INLINE_CHARS) return rawReply
-  const safeId = dispatchId.replace(/[^A-Za-z0-9._-]/gu, '_')
-  const relPath = `.cabinet-dispatches/${safeId}.md`
-  const absPath = join(deskDir, relPath)
-  try {
-    atomicWriteFileSync(absPath, rawReply)
-    return formatBoundedDispatchReply(rawReply, relPath).text
-  } catch (err) {
-    warn(`failed to spill oversized reply for ${dispatchId}: ${err instanceof Error ? err.message : String(err)}`)
-    return formatBoundedDispatchReply(rawReply, `${relPath} (spill failed; in-memory bounded)`).text
+  const relPath = spillRelPath(dispatchId, spillClass)
+  const absPath = join(dataDir, relPath)
+  const opened = openExistingBoundaryOrAbsent(dataDir, 'cabinet data directory')
+  const rel = asRelativePath(relPath)
+  if (opened.kind === 'ok' && rel.kind === 'ok') {
+    const written = opened.value.writeTextSync(rel.value, rawReply)
+    if (written.kind === 'ok') {
+      return formatBoundedDispatchReply(rawReply, join(opened.value.root, rel.value)).text
+    }
+    warn(`failed to spill oversized reply for ${dispatchId}: ${describeFailure(written) ?? written.kind}`)
+  } else {
+    const failure = opened.kind === 'ok' ? rel : opened
+    warn(`failed to spill oversized reply for ${dispatchId}: ${describeFailure(failure) ?? failure.kind}`)
   }
+  return formatBoundedDispatchReply(rawReply, `${absPath} (spill failed; in-memory bounded)`).text
 }
 
 /**
@@ -49,12 +68,21 @@ export function spillOversizedDispatchReply(
 export function composeSettlementWakeupBatch(input: {
   readonly batch: readonly PendingSettlement[]
   readonly liveRecordOf: (dispatchId: string, fallback: DispatchRecord) => DispatchRecord
-  readonly deskDir: string
+  readonly dataDir: string
+  /** Resolves whether a target seat's replies are confidential (e.g. `clearance: 'confidential'`). */
+  readonly isConfidentialSeat?: (seatId: string) => boolean
   readonly warn: (message: string) => void
 }): ComposedSettlementWakeup {
-  const { batch, liveRecordOf, deskDir, warn } = input
+  const { batch, liveRecordOf, dataDir, warn } = input
   const sections: string[] = []
   const deliveredBatch: PendingSettlement[] = []
+  const spillClassOf = (preset: string | undefined, live: DispatchRecord): DispatchSpillClass => {
+    if (preset === 'cabinet-sealed' || live.toPreset === 'cabinet-sealed' || input.isConfidentialSeat?.(live.toSeatId) === true) {
+      return 'confidential'
+    }
+    if (preset === 'cabinet-external' || live.taintProvenance === 'web-tainted') return 'untrusted'
+    return 'clean'
+  }
 
   for (const item of batch) {
     const { record, reply, preset, decisionOutcome } = item
@@ -69,7 +97,7 @@ export function composeSettlementWakeupBatch(input: {
     }
     if (live.status === 'error') {
       deliveredBatch.push(item)
-      const boundedErrorReply = spillOversizedDispatchReply(deskDir, live.dispatchId, reply, warn)
+      const boundedErrorReply = spillOversizedDispatchReply(dataDir, live.dispatchId, reply, spillClassOf(preset, live), warn)
       // BUG-707: an external seat's error text is still untrusted web content; wrap it exactly as
       // the completed branch does before it reaches the caller's context.
       const errorBody = preset === 'cabinet-external' || live.taintProvenance === 'web-tainted'
@@ -92,7 +120,7 @@ export function composeSettlementWakeupBatch(input: {
       continue
     }
     deliveredBatch.push(item)
-    const boundedReply = spillOversizedDispatchReply(deskDir, live.dispatchId, reply, warn)
+    const boundedReply = spillOversizedDispatchReply(dataDir, live.dispatchId, reply, spillClassOf(preset, live), warn)
     const body = preset === 'cabinet-external' || live.taintProvenance === 'web-tainted'
       ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, boundedReply)
       : boundedReply

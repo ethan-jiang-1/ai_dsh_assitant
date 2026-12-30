@@ -18,10 +18,10 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { SafeBoundaryFs, asRelativePath, openExistingBoundaryOrAbsent, readValueOrUndefined } from '../core/safety/index.ts'
-import { findMatterById, findMatterBySessionId, findSeatBindingInMatters, isActiveMatter, isCabinetPreset, loadCabinetManifest, loadDispatchRecords, loadEffectiveCabinetManifest, loadHomePackManifest, loadMatters, resolveBlueprintPackLocation, resolvePrimarySeat, saveCabinetManifest, validateDeskDir } from '../core/roster/index.ts'
+import { findMatterById, findMatterBySessionId, findSeatBindingInMatters, isCabinetPreset, isMatterWithinContinuationWindow, loadCabinetManifest, loadDispatchRecords, loadEffectiveCabinetManifest, loadHomePackManifest, loadMatters, resolveBlueprintPackLocation, resolvePrimarySeat, saveCabinetManifest, validateDeskDir } from '../core/roster/index.ts'
 import { CabinetKnowledgeIndex, matchKnowledgeCollectionPath, resolveSeatKnowledgeCollections } from '../core/knowledge/index.ts'
 import { bootstrapCabinetHome } from '../core/brain/index.ts'
-import { SubagentWriteOwnership, TAINT_STATE_RELATIVE_PATH, TaintTracker, TurnCircuitBreaker, TurnWriteBudget, WriteApproverState, isInsideDir, loadHomeToolPolicies, resolveCanonicalSync, isForbiddenAuthorizedDir } from '../core/ifc/index.ts'
+import { SubagentWriteOwnership, TAINT_STATE_RELATIVE_PATH, TaintTracker, TurnCircuitBreaker, TurnWriteBudget, WriteApproverState, expandTildePath, isInsideDir, loadHomeToolPolicies, resolveCanonicalSync, isForbiddenAuthorizedDir } from '../core/ifc/index.ts'
 import type { PackOrganizationSpec } from '../core/roster/index.ts'
 import type { CabinetSessionRole } from '../core/brain/index.ts'
 import type { HardGuardContext, TurnCircuitBreakerConfig } from '../core/ifc/index.ts'
@@ -151,6 +151,7 @@ export class CabinetHostService extends Service {
   private readonly sessionCwd = new Map<string, string>()
   private readonly sessionParent = new Map<string, string>()
   private readonly sessionPreset = new Map<string, CabinetPresetId>()
+  private readonly sessionCreatedAt = new Map<string, number>()
   private readonly inFlightWrites = new Set<Promise<void>>()
   /** Per-key FIFO async serializer tracking all queued and active writes for teardown drain. */
   readonly writeQueue = new KeyedSerialQueue()
@@ -181,13 +182,22 @@ export class CabinetHostService extends Service {
         const ids = new Set<string>()
         for (const s of this.manifest.seats) {
           if (s.currentSessionId !== undefined) ids.add(s.currentSessionId)
+          for (const retired of s.retiredSessionIds ?? []) ids.add(retired)
         }
+        const now = Date.now()
         for (const m of this.mattersCache) {
-          if (isActiveMatter(m)) {
-            ids.add(m.sessionId)
-            if (m.specialistChildren !== undefined) {
-              for (const cid of Object.values(m.specialistChildren)) ids.add(cid)
-            }
+          // Active matters AND archived matters still inside the 30-day reopen window must survive
+          // LRU eviction; otherwise reopening an old matter hands the model a clean transcript.
+          if (!isMatterWithinContinuationWindow(m, now)) continue
+          ids.add(m.sessionId)
+          if (m.specialistChildren !== undefined) {
+            for (const cid of Object.values(m.specialistChildren)) ids.add(cid)
+          }
+        }
+        const agents = this.ctx.get('agents')
+        if (agents !== undefined) {
+          for (const agent of agents.list()) {
+            if (this.classifySessionRole(agent) === 'primary-topic') ids.add(String(agent.id))
           }
         }
         return ids
@@ -514,6 +524,9 @@ export class CabinetHostService extends Service {
   observeAgent(agent: Agent): void {
     const sid = String(agent.id)
     const { header } = agent.session
+    if (typeof header.createdAt === 'number' && Number.isFinite(header.createdAt)) {
+      this.sessionCreatedAt.set(sid, header.createdAt)
+    }
     if (header.cwd !== undefined) {
       this.sessionCwd.set(sid, header.cwd)
     } else if (!this.sessionCwd.has(sid)) {
@@ -722,11 +735,13 @@ export class CabinetHostService extends Service {
    * subagents still inherit their ancestor chain.
    *
    * @param sessionId - Session whose effective taint is needed.
+   * @param sessionCreatedAtMs - Optional `SessionHeader.createdAt` used to apply the LRU eviction watermark.
    * @returns Effective untrusted/confidential taint state.
    */
-  effectiveSessionTaint(sessionId: string): ReturnType<TaintTracker['effective']> {
+  effectiveSessionTaint(sessionId: string, sessionCreatedAtMs?: number): ReturnType<TaintTracker['effective']> {
     const ancestors = this.getSubagentSeatBinding(sessionId) !== undefined ? [] : this.parentChainOf(sessionId)
-    return this.taint.effective(sessionId, ancestors)
+    const createdAt = sessionCreatedAtMs ?? this.sessionCreatedAt.get(sessionId)
+    return this.taint.effective(sessionId, ancestors, createdAt)
   }
 
   /**
@@ -857,19 +872,48 @@ export class CabinetHostService extends Service {
   resolveSeatKnowledge(seat: SeatSpec, includeTopics = false): readonly ResolvedKnowledgeCollection[] {
     const packLoaded = loadHomePackManifest(this.dataDir)
     const sharedKnowledge = readValueOrUndefined(packLoaded)?.knowledge
-    const otherSeatsKnowledge = this.manifest.seats
-      .filter(s => s.id !== seat.id)
+    const otherSeats = this.manifest.seats.filter(s => s.id !== seat.id)
+    const otherSeatsKnowledge = otherSeats
       .flatMap(s => (s.knowledge ?? []).filter(k => k.scope === 'mount' || k.scope === 'shared'))
+    const otherSeatsAuthorizedDirs = otherSeats.flatMap(s => s.authorizedDirs)
     return resolveSeatKnowledgeCollections({
       dataDir: this.dataDir,
       seat,
       boundaries: { userHome: this.userHome, dshHome: this.dshHome, dataDir: this.dataDir },
       ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
       ...(otherSeatsKnowledge.length > 0 ? { otherSeatsKnowledge } : {}),
+      ...(otherSeatsAuthorizedDirs.length > 0 ? { otherSeatsAuthorizedDirs } : {}),
       includeTopics,
     }).filter(c => c.scope !== 'mount' || isForbiddenAuthorizedDir(c.rootPath, {
       userHome: this.userHome, dshHome: this.dshHome, dataDir: this.dataDir,
     }) === undefined)
+  }
+
+  /**
+   * Other seats' confidential `authorizedDirs` and confidential knowledge roots (B2-P1-1, B2-P2-3).
+   * Recursive search tools must never traverse these even when the caller's own root covers an
+   * ancestor; they are excluded from this seat's `kb_search` surface by the same floor.
+   * @param seat - Effective seat whose own grants are excluded from the list.
+   * @returns Canonical root paths that are private/confidential to other seats.
+   */
+  getOtherSeatSensitiveRoots(seat: SeatSpec): readonly string[] {
+    const roots = new Set<string>()
+    for (const other of this.manifest.seats) {
+      if (other.id === seat.id) continue
+      for (const dir of other.authorizedDirs) {
+        if (dir.classification === undefined || dir.classification === 'confidential') {
+          roots.add(resolveCanonicalSync(dir.path, this.activeDeskDir))
+        }
+      }
+      for (const spec of other.knowledge ?? []) {
+        if (spec.classification !== 'confidential' || spec.scope === 'seat') continue
+        const abs = spec.scope === 'mount'
+          ? expandTildePath(spec.path, this.userHome)
+          : join(this.dataDir, spec.path)
+        roots.add(resolveCanonicalSync(abs, this.activeDeskDir))
+      }
+    }
+    return [...roots]
   }
 
   /**
@@ -942,6 +986,8 @@ export class CabinetHostService extends Service {
     const roots = new Set<string>()
     roots.add(resolveCanonicalSync(join(this.dshHome, 'attachments'), cwd))
     roots.add(resolveCanonicalSync(join(this.activeDeskDir, 'inbox'), cwd))
+    // B2-P1-4: web-tainted/external dispatch spill files are untrusted data by construction.
+    roots.add(resolveCanonicalSync(join(this.dataDir, 'shared', 'dispatches', 'untrusted'), cwd))
     for (const d of seat.authorizedDirs) {
       if (d.trust === 'external-untrusted') roots.add(resolveCanonicalSync(d.path, cwd))
     }
@@ -973,6 +1019,8 @@ export class CabinetHostService extends Service {
     if (isInsideDir(target, attachmentsRoot)) return true
     const inboxRoot = fold(resolveCanonicalSync(join(this.activeDeskDir, 'inbox'), cwd))
     if (isInsideDir(target, inboxRoot)) return true
+    const untrustedSpillRoot = fold(resolveCanonicalSync(join(this.dataDir, 'shared', 'dispatches', 'untrusted'), cwd))
+    if (isInsideDir(target, untrustedSpillRoot)) return true
     for (const d of seat.authorizedDirs) {
       if (d.trust === 'external-untrusted' && isInsideDir(target, fold(resolveCanonicalSync(d.path, cwd)))) {
         return true
@@ -1043,6 +1091,7 @@ export class CabinetHostService extends Service {
       seat,
       sessionCwd: this.resolveSessionCwd(agent),
       knowledgeCollections: this.resolveSeatKnowledge(seat, false),
+      otherSeatSensitiveRoots: this.getOtherSeatSensitiveRoots(seat),
       toolPolicy: this.extensions.listToolPolicies(),
       sessionTaint: this.effectiveSessionTaint(sid),
       ...(this.restrictionFailedSessions.has(sid) ? { restrictionFailed: true } : {}),

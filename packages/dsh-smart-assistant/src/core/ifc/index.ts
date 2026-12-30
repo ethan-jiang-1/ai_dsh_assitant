@@ -48,6 +48,7 @@ export {
   isForbiddenAuthorizedDir,
   isInsideDir,
   looksLikeLocalPath,
+  reservedSystemRootOf,
   resolveCanonicalSync,
   scanUnkeyedPathCandidates,
   scanUrlArgs,

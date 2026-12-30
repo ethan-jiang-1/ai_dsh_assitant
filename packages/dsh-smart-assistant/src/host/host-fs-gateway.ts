@@ -25,7 +25,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { SafeBoundaryFs, asRelativePath, atomicWriteFileSync, describeFailure, ensureWorkspaceDirectory } from '../core/safety/index.ts'
 import { normalizeSafeRelativeSubpath, slugifyIngestSource } from '../core/knowledge/index.ts'
@@ -77,6 +77,9 @@ export function resolveAndReadFencedDeliverableTarget(input: FencedDeliverableRe
   }
 
   const lexicalInput = isAbsolute(filePath) ? resolve(filePath) : resolve(cwd, filePath)
+  // B2-P2-2: keep the raw spelling for the symlink walk — `resolve()` would fold `<symlink>/..`
+  // lexically and erase the segment before `findSymlinkBelowRoot` ever lstat()s it.
+  const rawLexicalInput = isAbsolute(filePath) ? filePath : `${cwd}${sep}${filePath}`
   const lexicalRoots = [
     resolve(cwd),
     resolve(deskDir),
@@ -94,7 +97,7 @@ export function resolveAndReadFencedDeliverableTarget(input: FencedDeliverableRe
     return undefined
   }
 
-  const inputSymlink = findSymlinkSegment(lexicalInput)
+  const inputSymlink = findSymlinkSegment(rawLexicalInput)
   if (inputSymlink !== undefined) {
     return {
       ok: false,
@@ -105,8 +108,8 @@ export function resolveAndReadFencedDeliverableTarget(input: FencedDeliverableRe
   }
 
   const requestedDir = lstatSync(lexicalInput, { throwIfNoEntry: false })?.isDirectory() === true
-  const lexicalTarget = requestedDir ? join(lexicalInput, 'README.md') : lexicalInput
-  const targetSymlink = findSymlinkSegment(lexicalTarget)
+  const rawLexicalTarget = requestedDir ? `${rawLexicalInput}${sep}README.md` : rawLexicalInput
+  const targetSymlink = findSymlinkSegment(rawLexicalTarget)
   if (targetSymlink !== undefined) {
     return {
       ok: false,
@@ -514,6 +517,12 @@ export function recordHostDeliverableProvenance(
   atomicWriteFileSync(provenanceLedgerPath(dataDir), `${JSON.stringify(bounded, null, 2)}\n`)
   deliverableProvenanceEpoch += 1
   return next
+}
+
+/** Whether the deliverable provenance ledger exists but is corrupt/unreadable (ingest must fail closed). */
+export function isDeliverableProvenanceLedgerUnreadable(dataDir: string): boolean {
+  const loaded = loadProvenanceMap(dataDir)
+  return loaded.kind !== 'ok' && loaded.kind !== 'absent'
 }
 
 /** Read host-owned deliverable provenance metadata for `dir` (read-only projection). */

@@ -29,7 +29,7 @@ const CLEAN_TAINT: SessionTaintState = Object.freeze({
 /** Max distinct provenance labels retained per taint kind (bounds both memory and the sidecar). */
 const MAX_SOURCES_PER_KIND = 20
 /** Max tainted sessions retained in the sidecar, newest `updatedAt` first. */
-const MAX_PERSISTED_SESSIONS = 200
+const MAX_PERSISTED_SESSIONS = 2_000
 const TAINT_STATE_VERSION = 1
 
 /**
@@ -50,7 +50,7 @@ export const TAINT_STATE_RELATIVE_PATH = 'shared/session-taint.json'
 export interface TaintStoreOptions {
   /** Absolute path of the JSON sidecar. */
   readonly path: string
-  /** Hard bound on persisted non-protected sessions, newest `updatedAt` first (default 200). */
+  /** Hard bound on persisted non-protected sessions, newest `updatedAt` first (default 2000). */
   readonly maxSessions?: number
   /** Active/root session IDs exempt from LRU eviction (BUG-896). */
   readonly protectedSessionIds?: () => ReadonlySet<string>
@@ -75,6 +75,11 @@ interface PersistedTaintEntry {
 
 interface PersistedTaintFile {
   readonly version: number
+  /**
+   * Newest `updatedAt` among taint entries dropped by the LRU bound (B2-P1-3). Sessions created
+   * before this watermark that are absent from the sidecar fail closed in {@link TaintTracker.effective}.
+   */
+  readonly evictedBeforeIso?: string
   readonly sessions: Readonly<Record<string, PersistedTaintEntry>>
 }
 
@@ -93,57 +98,64 @@ function readSourceList(value: unknown): readonly string[] {
 function readPersistedTaint(path: string): {
   readonly entries: ReadonlyMap<string, PersistedTaintEntry>
   readonly corrupt: boolean
+  readonly evictedBeforeIso: string | undefined
 } {
   const out = new Map<string, PersistedTaintEntry>()
   const parent = openFileParentBoundary(path, 'taint state directory', { createParent: false })
-  if (parent.kind === 'absent') return { entries: out, corrupt: false }
-  if (parent.kind !== 'ok') return { entries: out, corrupt: true }
+  if (parent.kind === 'absent') return { entries: out, corrupt: false, evictedBeforeIso: undefined }
+  if (parent.kind !== 'ok') return { entries: out, corrupt: true, evictedBeforeIso: undefined }
   const read = parent.value.boundary.readText(parent.value.rel)
-  if (read.kind === 'absent') return { entries: out, corrupt: false }
-  if (read.kind !== 'ok') return { entries: out, corrupt: true }
+  if (read.kind === 'absent') return { entries: out, corrupt: false, evictedBeforeIso: undefined }
+  if (read.kind !== 'ok') return { entries: out, corrupt: true, evictedBeforeIso: undefined }
   const raw = read.value
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return { entries: out, corrupt: true }
+    return { entries: out, corrupt: true, evictedBeforeIso: undefined }
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { entries: out, corrupt: true }
+    return { entries: out, corrupt: true, evictedBeforeIso: undefined }
   }
   const sessions = (parsed as Record<string, unknown>).sessions
   if (sessions === null || typeof sessions !== 'object' || Array.isArray(sessions)) {
-    return { entries: out, corrupt: true }
+    return { entries: out, corrupt: true, evictedBeforeIso: undefined }
   }
+  const rawWatermark = (parsed as Record<string, unknown>).evictedBeforeIso
+  if (rawWatermark !== undefined
+    && (typeof rawWatermark !== 'string' || rawWatermark === '' || !Number.isFinite(Date.parse(rawWatermark)))) {
+    return { entries: new Map(), corrupt: true, evictedBeforeIso: undefined }
+  }
+  const evictedBeforeIso = rawWatermark
   const sessionsRec = sessions as Record<string, unknown>
   for (const sessionId of Object.getOwnPropertyNames(sessionsRec)) {
     // BUG-966: any malformed or prototype-polluting session entry must fail closed (corrupt: true)
     // instead of silently skipping and laundering taint state.
     if (sessionId.trim() === '' || FORBIDDEN_TAINT_SESSION_KEYS.has(sessionId)) {
-      return { entries: new Map(), corrupt: true }
+      return { entries: new Map(), corrupt: true, evictedBeforeIso: undefined }
     }
     const value = sessionsRec[sessionId]
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-      return { entries: new Map(), corrupt: true }
+      return { entries: new Map(), corrupt: true, evictedBeforeIso: undefined }
     }
     const entry = value as Record<string, unknown>
     if (typeof entry.untrustedInput !== 'boolean' || typeof entry.confidentialRead !== 'boolean') {
-      return { entries: new Map(), corrupt: true }
+      return { entries: new Map(), corrupt: true, evictedBeforeIso: undefined }
     }
     if (
       entry.untrustedSources !== undefined
       && (!Array.isArray(entry.untrustedSources) || entry.untrustedSources.some(s => typeof s !== 'string'))
     ) {
-      return { entries: new Map(), corrupt: true }
+      return { entries: new Map(), corrupt: true, evictedBeforeIso: undefined }
     }
     if (
       entry.confidentialSources !== undefined
       && (!Array.isArray(entry.confidentialSources) || entry.confidentialSources.some(s => typeof s !== 'string'))
     ) {
-      return { entries: new Map(), corrupt: true }
+      return { entries: new Map(), corrupt: true, evictedBeforeIso: undefined }
     }
     if (entry.updatedAt !== undefined && typeof entry.updatedAt !== 'string') {
-      return { entries: new Map(), corrupt: true }
+      return { entries: new Map(), corrupt: true, evictedBeforeIso: undefined }
     }
     const untrustedInput = entry.untrustedInput
     const confidentialRead = entry.confidentialRead
@@ -156,7 +168,7 @@ function readPersistedTaint(path: string): {
       updatedAt: typeof entry.updatedAt === 'string' && entry.updatedAt !== '' ? entry.updatedAt : '',
     })
   }
-  return { entries: out, corrupt: false }
+  return { entries: out, corrupt: false, evictedBeforeIso }
 }
 
 const CORRUPT_STORE_TAINT: SessionTaintState = Object.freeze({
@@ -164,6 +176,14 @@ const CORRUPT_STORE_TAINT: SessionTaintState = Object.freeze({
   confidentialRead: true,
   untrustedSources: ['corrupt-taint-store'],
   confidentialSources: ['corrupt-taint-store'],
+})
+
+/** Fail-closed state for a historical session older than the LRU eviction watermark (B2-P1-3). */
+const EVICTED_WATERMARK_TAINT: SessionTaintState = Object.freeze({
+  untrustedInput: true,
+  confidentialRead: true,
+  untrustedSources: ['evicted-taint-watermark'],
+  confidentialSources: ['evicted-taint-watermark'],
 })
 
 /**
@@ -178,6 +198,7 @@ export class TaintTracker {
   private readonly maxPersistedSessions: number
   private readonly protectedSessionIds: (() => ReadonlySet<string>) | undefined
   private corruptStore = false
+  private evictedBeforeIso: string | undefined
 
   constructor(options?: TaintStoreOptions) {
     this.storePath = options?.path
@@ -191,12 +212,18 @@ export class TaintTracker {
     return this.corruptStore
   }
 
+  /** Newest `updatedAt` among LRU-evicted taint entries; absent until the first eviction. */
+  get evictedBefore(): string | undefined {
+    return this.evictedBeforeIso
+  }
+
   private hydrate(path: string): void {
     const read = readPersistedTaint(path)
     if (read.corrupt) {
       this.corruptStore = true
       return
     }
+    this.evictedBeforeIso = read.evictedBeforeIso
     for (const [sessionId, persisted] of read.entries) {
       const entry = this.ensure(sessionId)
       if (persisted.untrustedInput) entry.untrustedInput = true
@@ -291,6 +318,12 @@ export class TaintTracker {
       keep.set(id, entry)
       nonProtectedCount += 1
     }
+    let watermark = this.evictedBeforeIso
+    for (const [id, entry] of tainted) {
+      if (keep.has(id) || entry.updatedAt === '') continue
+      if (watermark === undefined || entry.updatedAt > watermark) watermark = entry.updatedAt
+    }
+    if (watermark !== undefined) this.evictedBeforeIso = watermark
     const sessions = Object.create(null) as Record<string, PersistedTaintEntry>
     for (const [sessionId, entry] of keep) {
       sessions[sessionId] = {
@@ -301,7 +334,11 @@ export class TaintTracker {
         updatedAt: entry.updatedAt,
       }
     }
-    return { version: TAINT_STATE_VERSION, sessions }
+    return {
+      version: TAINT_STATE_VERSION,
+      ...(watermark !== undefined ? { evictedBeforeIso: watermark } : {}),
+      sessions,
+    }
   }
 
   private persist(): void {
@@ -316,8 +353,19 @@ export class TaintTracker {
   /**
    * Read effective taint state for `sessionId`, unioning ancestor lineage when `sessionId` is a
    * subagent so delegated children can NEVER launder parent taint.
+   *
+   * @param sessionId - Session to inspect.
+   * @param parentChain - Ancestor session IDs whose taint is unioned into the result.
+   * @param sessionCreatedAtMs - Optional session creation timestamp (`SessionHeader.createdAt`).
+   *   With no live/persisted entry, a session older than the LRU eviction watermark fails closed as
+   *   both-tainted (B2-P1-3); protected sessions are exempt because they are never evicted. Without
+   *   a timestamp the watermark cannot be applied.
    */
-  effective(sessionId: string, parentChain: readonly string[] = []): SessionTaintState {
+  effective(
+    sessionId: string,
+    parentChain: readonly string[] = [],
+    sessionCreatedAtMs?: number,
+  ): SessionTaintState {
     if (this.corruptStore) return CORRUPT_STORE_TAINT
     const ids = [sessionId, ...parentChain]
     let untrustedInput = false
@@ -332,7 +380,18 @@ export class TaintTracker {
       for (const src of s.untrustedSources) untrustedSources.add(src)
       for (const src of s.confidentialSources) confidentialSources.add(src)
     }
-    if (!untrustedInput && !confidentialRead) return CLEAN_TAINT
+    if (!untrustedInput && !confidentialRead) {
+      if (
+        this.evictedBeforeIso !== undefined
+        && sessionCreatedAtMs !== undefined
+        && Number.isFinite(sessionCreatedAtMs)
+        && sessionCreatedAtMs < Date.parse(this.evictedBeforeIso)
+        && this.protectedSessionIds?.().has(sessionId) !== true
+      ) {
+        return EVICTED_WATERMARK_TAINT
+      }
+      return CLEAN_TAINT
+    }
     return {
       untrustedInput,
       confidentialRead,

@@ -17,7 +17,7 @@ import type {
 } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { isMatterWithinContinuationWindow, resolveEffectiveCapabilities } from '../../core/roster/index.ts'
+import { isCabinetPreset, isMatterWithinContinuationWindow, resolveEffectiveCapabilities, resolvePrimarySeat } from '../../core/roster/index.ts'
 import { extractLexicalSnippet, queryHasCjk, scoreLexicalText } from '../../core/brain/index.ts'
 import { resolveCanonicalSync, wrapUntrustedExternalContent } from '../../core/ifc/index.ts'
 import type { SubsystemLogger } from '../observability.ts'
@@ -295,13 +295,83 @@ export function registerSessionRecallTool(
         return { ok: false, hitCount: 0, text: 'sessionQuery service is unavailable in this composition.' }
       }
       const maxLimit = Math.min(Math.max(limit ?? 5, 1), 20)
+      const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
+      const manifest = host.getManifest()
+      const seats = manifest.seats
+      const primarySeat = resolvePrimarySeat(manifest)
+      const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => Agent | undefined } | undefined
+      type ClassifiedHit =
+        | { readonly kind: 'matter'; readonly hitSid: string; readonly matter: NonNullable<ReturnType<typeof host.getMatterBySessionId>> }
+        | { readonly kind: 'subagent'; readonly hitSid: string; readonly seatLabel: string; readonly ownerTitle?: string }
+        | { readonly kind: 'seat'; readonly hitSid: string; readonly seatLabel: string; readonly retired: boolean }
+        | { readonly kind: 'topic'; readonly hitSid: string }
+        | { readonly kind: 'session'; readonly hitSid: string }
+      /**
+       * Resolve a hit's owner seat, header preset, and effective taint through the same manifest
+       * bindings the `@session` reference guard uses. `createdAt` lets an LRU-evicted taint entry
+       * fail closed (B2-P1-3) instead of masquerading as a clean historical session.
+       */
+      const assessHit = (hit: RecallHit) => {
+        const hitSid = String(hit.header.id)
+        const rawPreset = hit.header.agentPreset
+        const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
+        const matter = host.getMatterBySessionId(hitSid)
+        const binding = host.getSubagentSeatBinding(hitSid)
+        const seatMatch = seats.find(s => s.currentSessionId === hitSid || (s.retiredSessionIds ?? []).includes(hitSid))
+        const liveAgent = agentsSvc?.get?.(hitSid)
+        const liveSeat = liveAgent !== undefined ? host.resolveEffectiveSeat(liveAgent) : undefined
+        let meta: ClassifiedHit
+        let ownerSeat: (typeof seats)[number] | undefined
+        if (matter !== undefined) {
+          meta = { kind: 'matter', hitSid, matter }
+          ownerSeat = liveSeat ?? primarySeat
+        } else if (binding !== undefined) {
+          const boundSeat = seats.find(s => s.id === binding.seatId)
+          const seatLabel = boundSeat?.displayName ?? binding.seatId
+          const ownerTitle = binding.matterId !== undefined ? host.getMatterById(binding.matterId)?.title : undefined
+          meta = { kind: 'subagent', hitSid, seatLabel, ...(ownerTitle !== undefined ? { ownerTitle } : {}) }
+          ownerSeat = boundSeat ?? liveSeat
+        } else if (seatMatch !== undefined) {
+          meta = {
+            kind: 'seat',
+            hitSid,
+            seatLabel: seatMatch.displayName,
+            retired: seatMatch.currentSessionId !== hitSid,
+          }
+          ownerSeat = seatMatch
+        } else {
+          const isTopic = isDeskTopicHeader(hit.header, canonicalDesk, host.deskDir)
+          meta = { kind: isTopic ? 'topic' : 'session', hitSid }
+          ownerSeat = liveSeat ?? (isTopic ? primarySeat : undefined)
+        }
+        const createdAt = typeof hit.header.createdAt === 'number' && Number.isFinite(hit.header.createdAt)
+          ? hit.header.createdAt
+          : undefined
+        return { hit, hitSid, preset, meta, ownerSeat, hitTaint: host.effectiveSessionTaint(hitSid, createdAt) }
+      }
+      const callerConfidential = seat.clearance === 'confidential'
+      // B2-P1-3: a non-confidential seat must never recall sealed/confidential/confidentialRead or
+      // non-cabinet history. Unknown/non-cabinet presets and unresolved owners fail closed.
+      const allowedForCaller = (assessed: ReturnType<typeof assessHit>): boolean => {
+        if (callerConfidential) return true
+        if (!isCabinetPreset(assessed.preset)) return false
+        if (assessed.preset === 'cabinet-sealed') return false
+        if (assessed.hitTaint.confidentialRead) return false
+        if (assessed.ownerSeat === undefined) return false
+        return assessed.ownerSeat.preset !== 'cabinet-sealed' && assessed.ownerSeat.clearance !== 'confidential'
+      }
       const page = await engine.searchSessions(
         // Round-2 BUG-736: ask for one extra row so self-filtering can still fill `limit`.
         { query, limit: maxLimit + 1 },
         { signal: exec.signal },
       )
-      const hits: RecallHit[] = page.items.filter(item => String(item.header.id) !== sid).slice(0, maxLimit)
-      const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
+      const hits: RecallHit[] = []
+      for (const item of page.items) {
+        if (String(item.header.id) === sid) continue
+        if (!allowedForCaller(assessHit(item))) continue
+        hits.push(item)
+        if (hits.length >= maxLimit) break
+      }
       const topicTitles = new Map<string, string>()
       const corpusEngine: RecallCorpusEngine = engine
       if (
@@ -324,39 +394,17 @@ export function registerSessionRecallTool(
           // only pay for the content scan when CJK or when FTS returned nothing.
           contentScan: queryHasCjk(query) || hits.length === 0,
         })
-        hits.push(...fallbackHits)
+        for (const item of fallbackHits) {
+          if (!allowedForCaller(assessHit(item))) continue
+          hits.push(item)
+          if (hits.length >= maxLimit) break
+        }
       }
       if (hits.length === 0) {
         return { ok: true, hitCount: 0, text: `No historical sessions matched "${query}".` }
       }
       const archivedSet = new Set((ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
-      const seats = host.getManifest().seats
-      type ClassifiedHit =
-        | { readonly kind: 'matter'; readonly hitSid: string; readonly matter: NonNullable<ReturnType<typeof host.getMatterBySessionId>> }
-        | { readonly kind: 'subagent'; readonly hitSid: string; readonly seatLabel: string; readonly ownerTitle?: string }
-        | { readonly kind: 'seat'; readonly hitSid: string; readonly seatLabel: string; readonly retired: boolean }
-        | { readonly kind: 'topic'; readonly hitSid: string }
-        | { readonly kind: 'session'; readonly hitSid: string }
-
-      const classified = hits.map((hit): { readonly hit: typeof hit; readonly preset: string; readonly meta: ClassifiedHit } => {
-        const hitSid = String(hit.header.id)
-        const rawPreset = hit.header.agentPreset
-        const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
-        const matter = host.getMatterBySessionId(hitSid)
-        if (matter !== undefined) return { hit, preset, meta: { kind: 'matter', hitSid, matter } }
-        const binding = host.getSubagentSeatBinding(hitSid)
-        if (binding !== undefined) {
-          const seatLabel = seats.find(s => s.id === binding.seatId)?.displayName ?? binding.seatId
-          const ownerTitle = binding.matterId !== undefined ? host.getMatterById(binding.matterId)?.title : undefined
-          return { hit, preset, meta: { kind: 'subagent', hitSid, seatLabel, ...(ownerTitle !== undefined ? { ownerTitle } : {}) } }
-        }
-        const seatMatch = seats.find(s => s.currentSessionId === hitSid || (s.retiredSessionIds ?? []).includes(hitSid))
-        if (seatMatch !== undefined) {
-          return { hit, preset, meta: { kind: 'seat', hitSid, seatLabel: seatMatch.displayName, retired: seatMatch.currentSessionId !== hitSid } }
-        }
-        const isTopic = isDeskTopicHeader(hit.header, canonicalDesk, host.deskDir)
-        return { hit, preset, meta: { kind: isTopic ? 'topic' : 'session', hitSid } }
-      })
+      const classified = hits.map(assessHit)
 
       const topicHitIds = classified
         .filter((item): item is typeof item & { readonly meta: { readonly kind: 'topic' } } =>
@@ -369,15 +417,19 @@ export function registerSessionRecallTool(
       let hasReopenableArchivedMatter = false
       let hasManualRestoreArchive = false
       const formatted: string[] = []
-      for (const { hit, preset, meta } of classified) {
-        const hitSid = meta.hitSid
-        const hitTaint = host.effectiveSessionTaint(hitSid)
-        const isExternal = preset === 'cabinet-external' || hitTaint.untrustedInput
+      for (const { hit, hitSid, preset, meta, ownerSeat, hitTaint } of classified) {
+        const nonCabinet = !isCabinetPreset(preset)
+        const isExternal = preset === 'cabinet-external'
+          || ownerSeat?.preset === 'cabinet-external'
+          || hitTaint.untrustedInput
+          || nonCabinet
         if (isExternal) touchedExternal = true
         // BUG-144(c) + BUG-204: a `cabinet-sealed` hit or any runtime-tainted session (e.g. a
         // `cabinet-general` session that read confidential files or untrusted web output) must
         // propagate taint into the recalling session so recall never launders taint.
-        if (preset === 'cabinet-sealed' || preset === 'unknown' || hitTaint.confidentialRead) {
+        // Non-cabinet/unknown presets fail closed as both taints (B2-P1-3).
+        if (preset === 'cabinet-sealed' || ownerSeat?.preset === 'cabinet-sealed'
+          || hitTaint.confidentialRead || nonCabinet) {
           touchedSealed = true
         }
         const isArchived = archivedSet.has(hitSid)

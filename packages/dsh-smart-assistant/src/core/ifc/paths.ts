@@ -8,7 +8,7 @@
  */
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 
 function splitPathSegments(rest: string): string[] {
   const pattern = sep === '\\' ? /[/\\]+/u : /\/+/u
@@ -130,32 +130,30 @@ export function findSymlinkBelowRoot(
   candidatePath: string,
   cwd: string,
 ): string | undefined {
-  const walk = (rest: string): string | undefined => {
-    let cur = rootCanonical
-    for (const segment of rest.split(sep).filter(s => s !== '' && s !== '.')) {
-      cur = join(cur, segment)
-      if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink() === true) return cur
+  // Walk the RAW spelling segment by segment: `path.resolve()` folds `<symlink>/..` lexically and
+  // erases the symlink segment before any lstat sees it (B2-P2-2), so the `..` is applied only after
+  // the segment it follows has been judged. Both the caller spelling and the canonical target are
+  // walked, matching the host-alias handling (`/var` vs `/private/var`, BUG-694).
+  const walk = (rawPath: string): string | undefined => {
+    const { root } = parse(rawPath)
+    const segments = splitPathSegments(rawPath.slice(root.length)).filter(s => s !== '' && s !== '.')
+    let cur = root
+    let belowRoot = resolveCanonicalSync(cur, root) === rootCanonical
+    for (const segment of segments) {
+      if (segment === '..') {
+        cur = dirname(cur)
+        belowRoot = resolveCanonicalSync(cur, root) === rootCanonical
+        continue
+      }
+      const next = join(cur, segment)
+      if (belowRoot && lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink() === true) return next
+      cur = next
+      if (!belowRoot) belowRoot = resolveCanonicalSync(cur, root) === rootCanonical
     }
     return undefined
   }
-  const candidates = [resolve(cwd, candidatePath), resolveCanonicalSync(candidatePath, cwd)]
-  for (const candidate of candidates) {
-    if (isInsideDir(candidate, rootCanonical)) {
-      const found = walk(relative(rootCanonical, candidate))
-      if (found !== undefined) return found
-      continue
-    }
-    const parts = candidate.split(sep)
-    for (let i = 1; i < parts.length; i += 1) {
-      const prefix = parts.slice(0, i).join(sep) || sep
-      if (resolveCanonicalSync(prefix, sep) === rootCanonical) {
-        const found = walk(parts.slice(i).join(sep))
-        if (found !== undefined) return found
-        break
-      }
-    }
-  }
-  return undefined
+  const rawCandidate = isAbsolute(candidatePath) ? candidatePath : `${cwd}${sep}${candidatePath}`
+  return walk(rawCandidate) ?? walk(resolveCanonicalSync(candidatePath, cwd))
 }
 
 /** True when `canonicalTarget` equals or resides strictly inside `canonicalRoot`. */
@@ -219,8 +217,14 @@ function normalizeForCompare(value: string): string {
   return process.platform === 'darwin' || process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+/** Canonicalize an absolute path without assuming it (or any ancestor) already exists. */
+function canonicalForBoundary(value: string): string {
+  const abs = resolve(value)
+  return resolveCanonicalSync(abs, parse(abs).root)
+}
+
 /** Match a canonical path against a reserved operating-system tree (equal or any descendant). */
-function reservedSystemRootOf(canonicalPath: string): string | undefined {
+export function reservedSystemRootOf(canonicalPath: string): string | undefined {
   const normalized = normalizeForCompare(canonicalPath)
   for (const root of RESERVED_SYSTEM_ROOTS) {
     const normalizedRoot = normalizeForCompare(root)
@@ -241,9 +245,20 @@ export function isForbiddenAuthorizedDir(
   resolvedPath: string,
   boundaries?: ExternalRootBoundaries,
 ): string | undefined {
-  const clean = resolve(resolvedPath)
+  // B2-P1-2: judge the REAL path. The boundaries themselves may be spelled through a host alias
+  // (`/var` vs `/private/var`) or a symlinked `DSH_HOME`, so both sides are canonicalized before
+  // the cover/containment comparisons; otherwise the same root passed twice under two spellings
+  // is "outside" on one side and admitted.
+  const clean = canonicalForBoundary(resolvedPath)
   const { root } = parse(clean)
   if (clean === root) return `filesystem root "${clean}" cannot be added to authorizedDirs`
+  const reservedRoot = reservedSystemRootOf(clean)
+  if (reservedRoot !== undefined) {
+    return `operating-system root "${reservedRoot}" (or a descendant) cannot be added to authorizedDirs`
+  }
+  const userHome = boundaries?.userHome === undefined ? undefined : canonicalForBoundary(boundaries.userHome)
+  const dshHome = boundaries?.dshHome === undefined ? undefined : canonicalForBoundary(boundaries.dshHome)
+  const dataDir = boundaries?.dataDir === undefined ? undefined : canonicalForBoundary(boundaries.dataDir)
   const cleanNorm = normalizeForCompare(clean)
   const covers = (candidate: string, protectedDir: string): boolean => {
     const c = normalizeForCompare(candidate)
@@ -255,43 +270,43 @@ export function isForbiddenAuthorizedDir(
     const p = normalizeForCompare(protectedDir)
     return c === p || c.startsWith(`${p}/`) || c.startsWith(`${p}\\`)
   }
-  if (boundaries?.userHome !== undefined && covers(cleanNorm, boundaries.userHome)) {
+  if (userHome !== undefined && covers(cleanNorm, userHome)) {
     return `userHome or its ancestor "${clean}" cannot be added to authorizedDirs`
   }
-  if (boundaries?.dshHome !== undefined) {
-    if (covers(cleanNorm, boundaries.dshHome)) return `dshHome or its ancestor "${clean}" cannot be added to authorizedDirs`
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dshHome, 'sessions'))
-      || covers(cleanNorm, resolve(boundaries.dshHome, 'sessions'))) {
+  if (dshHome !== undefined) {
+    if (covers(cleanNorm, dshHome)) return `dshHome or its ancestor "${clean}" cannot be added to authorizedDirs`
+    const sessionsDir = canonicalForBoundary(join(dshHome, 'sessions'))
+    if (insideOrEqual(cleanNorm, sessionsDir) || covers(cleanNorm, sessionsDir)) {
       return `DSH sessions directory "${clean}" cannot be added to authorizedDirs`
     }
     // BUG-666: `<dshHome>/sessions` was the only sub-tree named here, so a knowledge mount (or an
     // authorized dir) on `<dshHome>/attachments` or `<dshHome>/agents` was ADMITTED — and a seat then
     // read another session's pasted file through the collection whitelist. Nothing under the DSH home
     // is principal data: the cabinet data directory is the single exception.
-    const insideCabinetData = boundaries.dataDir !== undefined && insideOrEqual(cleanNorm, boundaries.dataDir)
-    if (insideOrEqual(cleanNorm, boundaries.dshHome) && !insideCabinetData) {
+    const insideCabinetData = dataDir !== undefined && insideOrEqual(cleanNorm, dataDir)
+    if (insideOrEqual(cleanNorm, dshHome) && !insideCabinetData) {
       return `"${clean}" is inside <dshHome> but outside the cabinet data directory; host runtime state cannot be a data root`
     }
   }
-  if (boundaries?.dataDir !== undefined) {
-    if (covers(cleanNorm, boundaries.dataDir)) return `cabinet dataDir "${clean}" cannot be added to authorizedDirs`
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))
-      || covers(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))) {
+  if (dataDir !== undefined) {
+    if (covers(cleanNorm, dataDir)) return `cabinet dataDir "${clean}" cannot be added to authorizedDirs`
+    const confidentialVault = canonicalForBoundary(join(dataDir, 'shared', 'confidential'))
+    if (insideOrEqual(cleanNorm, confidentialVault) || covers(cleanNorm, confidentialVault)) {
       return `confidential vault "${clean}" cannot be added to authorizedDirs`
     }
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'dream'))
-      || covers(cleanNorm, resolve(boundaries.dataDir, 'shared', 'dream'))) {
+    const dreamDir = canonicalForBoundary(join(dataDir, 'shared', 'dream'))
+    if (insideOrEqual(cleanNorm, dreamDir) || covers(cleanNorm, dreamDir)) {
       return `DREAM control-plane directory "${clean}" cannot be added to authorizedDirs`
     }
     // BUG-678 + BUG-895: reject both containing AND nested paths inside protected cabinet trees
     // (`advisors/`, `audit/`). Note: `shared/knowledge/` mount aliases remain permitted per BUG-782/783
     // and are read-only fenced by `isReservedKnowledgeDir` plus monotonic floor merging.
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'audit'))
-      || covers(cleanNorm, resolve(boundaries.dataDir, 'audit'))) {
+    const auditDir = canonicalForBoundary(join(dataDir, 'audit'))
+    if (insideOrEqual(cleanNorm, auditDir) || covers(cleanNorm, auditDir)) {
       return `cabinet audit log directory "${clean}" cannot be added to authorizedDirs`
     }
-    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'advisors'))
-      || covers(cleanNorm, resolve(boundaries.dataDir, 'advisors'))) {
+    const advisorsDir = canonicalForBoundary(join(dataDir, 'advisors'))
+    if (insideOrEqual(cleanNorm, advisorsDir) || covers(cleanNorm, advisorsDir)) {
       return `cabinet advisors directory "${clean}" cannot be added to authorizedDirs`
     }
   }
@@ -323,16 +338,18 @@ export function assertAllowedExternalRoot(
     : { ...boundaries, userHome: homedir() }
   const forbidden = isForbiddenAuthorizedDir(clean, scoped)
   if (forbidden !== undefined) return forbidden
+  const canonical = resolveCanonicalSync(clean, clean)
   if (scoped.userHome !== undefined) {
+    const userHomeCanonical = canonicalForBoundary(scoped.userHome)
+    const normalized = normalizeForCompare(canonical)
     for (const entry of SENSITIVE_USER_ENTRIES) {
-      const sensitive = resolve(scoped.userHome, entry.rel)
-      const normalized = normalizeForCompare(clean)
-      if (normalized === normalizeForCompare(sensitive) || normalized.startsWith(`${normalizeForCompare(sensitive)}/`)) {
+      const sensitive = canonicalForBoundary(join(userHomeCanonical, entry.rel))
+      const normalizedSensitive = normalizeForCompare(sensitive)
+      if (normalized === normalizedSensitive || normalized.startsWith(`${normalizedSensitive}/`)) {
         return `credential path ${entry.label} cannot be mounted as a data root`
       }
     }
   }
-  const canonical = resolveCanonicalSync(clean, clean)
   // Credential directories are refused by NAME as well, so an unknown user home (a test fixture, a
   // mounted volume, another account) cannot smuggle `/.ssh` in as a data root.
   const credentialSegment = credentialSegmentOf(canonical)
@@ -355,10 +372,13 @@ export function assertAllowedExternalRoot(
       return `operating-system root "${canonicalReservedRoot}" (or a descendant) cannot be mounted as a data root`
     }
     if (scoped.userHome !== undefined) {
+      const userHomeCanonical = canonicalForBoundary(scoped.userHome)
+      const normalizedCanonical = normalizeForCompare(canonical)
       for (const entry of SENSITIVE_USER_ENTRIES) {
-        const sensitive = resolveCanonicalSync(resolve(scoped.userHome, entry.rel), scoped.userHome)
-        if (normalizeForCompare(canonical) === normalizeForCompare(sensitive)
-          || normalizeForCompare(canonical).startsWith(`${normalizeForCompare(sensitive)}/`)) {
+        const sensitive = canonicalForBoundary(join(userHomeCanonical, entry.rel))
+        const normalizedSensitive = normalizeForCompare(sensitive)
+        if (normalizedCanonical === normalizedSensitive
+          || normalizedCanonical.startsWith(`${normalizedSensitive}/`)) {
           return `credential path ${entry.label} cannot be mounted as a data root`
         }
       }

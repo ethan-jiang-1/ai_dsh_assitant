@@ -30,6 +30,8 @@ afterEach(async () => {
 })
 
 interface IngestOutcome {
+  readonly id?: unknown
+  readonly status?: unknown
   readonly trust?: unknown
   readonly classification?: unknown
   readonly targetScope?: unknown
@@ -120,7 +122,6 @@ describe('S4 knowledge ingest entry points agree', () => {
     // 4) Parity: the same destination, classification and trust.
     expect(viaTool.targetScope).toBe(viaHttp.targetScope)
     expect(viaTool.classification).toBe(viaHttp.classification)
-    expect(viaTool.writtenRelPath).toBe(viaHttp.writtenRelPath)
     expect(viaTool.collectionId).toBe(viaHttp.collectionId)
     // Provenance is part of the answer: a wrapper that mislabels where the bytes came from is the
     // failure BUG-665 fixed, so the parity assertion has to include it.
@@ -128,12 +129,27 @@ describe('S4 knowledge ingest entry points agree', () => {
     expect(viaHttp.sourceKind).toBe('deliverable')
     expect(viaTool.trust).toBe('external-untrusted')
     expect(viaHttp.trust).toBe('external-untrusted')
+    // B3-P0-1: the non-principal model door must queue an external-untrusted deliverable pending,
+    // while the human HTTP door (principalInitiated) applies it directly. After explicit human
+    // confirmation the tool proposal lands in the same place as the HTTP path.
+    expect(viaHttp.status).toBe('applied')
+    expect(viaTool.status).toBe('pending')
+    expect(viaTool.writtenRelPath).toBeUndefined()
+    const confirmed = await harness.ctx.cabinetGrowth!.resolveProposal(
+      String(viaTool.id),
+      'confirm',
+      undefined,
+      { confirmUntrusted: true },
+    )
+    expect(confirmed.ok).toBe(true)
+    const viaToolAfterConfirm = latestProposal(harness)
+    expect(viaToolAfterConfirm.writtenRelPath).toBe(viaHttp.writtenRelPath)
 
     // 5) World: the file really is in the seat library and indexed as untrusted.
     expect(existsSync(join(harness.dataDir, String(viaHttp.writtenRelPath)))).toBe(true)
     const indexYaml = readFileSync(join(harness.dataDir, 'advisors', external.id, 'knowledge', 'index.yaml'), 'utf8')
     expect(indexYaml).toContain('trust:')
     // A second ingest of the same content is idempotent on the collection, not a new collection id.
-    expect(String(viaTool.collectionId)).toBe(String(viaHttp.collectionId))
+    expect(String(viaToolAfterConfirm.collectionId)).toBe(String(viaHttp.collectionId))
   }, 60_000)
 })

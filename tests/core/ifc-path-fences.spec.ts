@@ -13,8 +13,10 @@ import {
   assertAllowedExternalRoot,
   checkHardGuardSync,
   compileToolPolicySnapshot,
+  findSymlinkBelowRoot,
   isUrlCoveredByOutboundProxy,
   looksLikeLocalPath,
+  resolveCanonicalSync,
   runOfflineCalc,
   type HardGuardContext,
   type SeatSpec,
@@ -210,5 +212,40 @@ describe('Round-1 S1 path fences', () => {
     expect(blocked.error).toContain('symbolic links')
     const allowed = await runOfflineCalc('return readText("sub/target.md")', [calcLink], calcLink)
     expect(allowed.ok).toBe(true)
+  })
+
+  it('B2-P2-2: findSymlinkBelowRoot inspects raw segments before `..` folding and the fenced reader refuses them', () => {
+    const root = tempRoot('symdotdot-')
+    const desk = join(root, 'desk')
+    mkdirSync(join(desk, 'a'), { recursive: true })
+    mkdirSync(join(desk, 'b'), { recursive: true })
+    symlinkSync(join(desk, 'b'), join(desk, 'a', 'link'))
+    writeFileSync(join(desk, 'target.md'), '# Title\n', 'utf8')
+    const canonicalDesk = resolveCanonicalSync(desk, desk)
+    // `path.resolve` would fold `a/link/../target.md` to `a/target.md` and hide the symlink segment;
+    // the raw walk must report the `a/link` symlink before applying `..`.
+    const rawWithDotDot = `${desk}/a/link/../target.md`
+    const found = findSymlinkBelowRoot(canonicalDesk, rawWithDotDot, desk)
+    expect(found).toBeDefined()
+    expect(found?.replaceAll('\\', '/')).toMatch(/\/a\/link$/u)
+    // No symlink segment → no finding.
+    expect(findSymlinkBelowRoot(canonicalDesk, 'a/target.md', desk)).toBeUndefined()
+
+    const refused = resolveAndReadFencedDeliverableTarget({
+      filePath: rawWithDotDot,
+      cwd: desk,
+      deskDir: desk,
+      authorizedDirs: [],
+    })
+    expect(refused.ok).toBe(false)
+    if (refused.ok) throw new Error('expected symlinked deliverable refusal')
+    expect(refused.issue).toContain('symlinked deliverable')
+    const clean = resolveAndReadFencedDeliverableTarget({
+      filePath: 'target.md',
+      cwd: desk,
+      deskDir: desk,
+      authorizedDirs: [],
+    })
+    expect(clean.ok).toBe(true)
   })
 })

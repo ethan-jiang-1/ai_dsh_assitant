@@ -27,6 +27,10 @@ export type {
 } from '../types.ts'
 
 export const GROWTH_TELEMETRY_REL = 'shared/growth-telemetry.json'
+/** Per-bucket LRU bound so untrusted tool outputs cannot grow `growth-telemetry.json` unbounded. */
+export const MAX_TELEMETRY_COUNTERS = 256
+/** Counter keys are capped (code points) after trimming. */
+export const MAX_TELEMETRY_KEY_CHARS = 160
 
 const EMPTY_TELEMETRY: GrowthTelemetryStore = {
   schemaVersion: 1,
@@ -160,20 +164,33 @@ function bumpCounter(
 ): Readonly<Record<string, TelemetryCounter>> {
   // BUG-974: never read prototype properties (toString/constructor/__proto__) via bracket lookup.
   const prev = Object.hasOwn(map, key) ? (map[key] ?? { hits: 0, negativeCount: 0 }) : { hits: 0, negativeCount: 0 }
-  return {
-    ...map,
-    [key]: {
-      hits: prev.hits + (update.hit === true ? 1 : 0),
-      ...(update.hit === true ? { lastHitAt: update.nowIso } : (prev.lastHitAt !== undefined ? { lastHitAt: prev.lastHitAt } : {})),
-      negativeCount: prev.negativeCount + (update.negative === true ? 1 : 0),
-      ...(update.negative === true
-        ? { lastNegativeAt: update.nowIso }
-        : (prev.lastNegativeAt !== undefined ? { lastNegativeAt: prev.lastNegativeAt } : {})),
-      ...(update.note !== undefined && update.note.trim() !== ''
-        ? { lastNote: update.note.trim().slice(0, 160) }
-        : (prev.lastNote !== undefined ? { lastNote: prev.lastNote } : {})),
-    },
+  const nextEntry: TelemetryCounter = {
+    hits: prev.hits + (update.hit === true ? 1 : 0),
+    ...(update.hit === true ? { lastHitAt: update.nowIso } : (prev.lastHitAt !== undefined ? { lastHitAt: prev.lastHitAt } : {})),
+    negativeCount: prev.negativeCount + (update.negative === true ? 1 : 0),
+    ...(update.negative === true
+      ? { lastNegativeAt: update.nowIso }
+      : (prev.lastNegativeAt !== undefined ? { lastNegativeAt: prev.lastNegativeAt } : {})),
+    ...(update.note !== undefined && update.note.trim() !== ''
+      ? { lastNote: update.note.trim().slice(0, 160) }
+      : (prev.lastNote !== undefined ? { lastNote: prev.lastNote } : {})),
   }
+  // Re-insert at the end so map order stays least-recently-used → most-recently-used.
+  const rebuilt = new Map<string, TelemetryCounter>()
+  for (const [existingKey, counter] of Object.entries(map)) {
+    if (existingKey !== key) rebuilt.set(existingKey, counter)
+  }
+  rebuilt.set(key, nextEntry)
+  while (rebuilt.size > MAX_TELEMETRY_COUNTERS) {
+    const oldest = rebuilt.keys().next().value
+    if (oldest === undefined) break
+    rebuilt.delete(oldest)
+  }
+  return Object.fromEntries(rebuilt)
+}
+
+function normalizeCounterKey(key: string): string {
+  return Array.from(key.trim()).slice(0, MAX_TELEMETRY_KEY_CHARS).join('')
 }
 
 function applyCounterUpdate(
@@ -184,7 +201,7 @@ function applyCounterUpdate(
 ): ReadResult<GrowthTelemetryStore> {
   const prevRes = readGrowthTelemetry(dataDir)
   if (prevRes.kind !== 'ok') return prevRes
-  const cleanKey = key.trim()
+  const cleanKey = normalizeCounterKey(key)
   if (!isSafeCounterKey(cleanKey)) return ok(prevRes.value)
   const prev = prevRes.value
   const next: GrowthTelemetryStore = {
@@ -202,6 +219,28 @@ export function recordGrowthHit(
   nowIso = new Date().toISOString(),
 ): ReadResult<GrowthTelemetryStore> {
   return applyCounterUpdate(dataDir, kind, key, { hit: true, nowIso })
+}
+
+/** Record several hits for one bucket with a single read-modify-write of the telemetry ledger. */
+export function recordGrowthHits(
+  dataDir: string,
+  kind: 'skills' | 'knowledge' | 'memories',
+  keys: readonly string[],
+  nowIso = new Date().toISOString(),
+): ReadResult<GrowthTelemetryStore> {
+  const prevRes = readGrowthTelemetry(dataDir)
+  if (prevRes.kind !== 'ok') return prevRes
+  const prev = prevRes.value
+  let nextMap = prev[kind]
+  for (const rawKey of keys) {
+    const cleanKey = normalizeCounterKey(rawKey)
+    if (!isSafeCounterKey(cleanKey)) continue
+    nextMap = bumpCounter(nextMap, cleanKey, { hit: true, nowIso })
+  }
+  if (nextMap === prev[kind]) return ok(prev)
+  const next: GrowthTelemetryStore = { ...prev, [kind]: nextMap }
+  saveGrowthTelemetry(dataDir, next)
+  return ok(next)
 }
 
 export function recordGrowthNegativeFeedback(

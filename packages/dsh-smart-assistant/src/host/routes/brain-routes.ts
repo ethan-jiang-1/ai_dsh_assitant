@@ -8,11 +8,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { describeFailure, readValueOrAbsent, readValueOrUndefined } from '../../core/safety/index.ts'
+import { describeFailure, readValueOrAbsent } from '../../core/safety/index.ts'
 import { applyConflictClaim, applyMemoryBullet, checkMemoryCap, createMemoryProposal, enqueueConflict, findConflictingLine, findProposalForLine, findReplacementTargetLine, loadConflicts, loadMemoryProposals, normalizeMemoryBullet, parseCommitmentsMarkdown, resolveConflict, revertMemoryBullet, sanitizeCommitmentText, saveConflicts, saveMemoryProposals, updateCommitmentsMarkdown } from '../../core/brain/index.ts'
 import { addDreamSuppression, loadDreamSuppressions } from '../../core/dream/index.ts'
 import { scanMarkdownLines } from '../../core/verify/index.ts'
-import type { MemoryApplyRecord, MemoryProposalRecord } from '../../core/types.ts'
+import type { MemoryApplyRecord, MemoryConflict, MemoryProposalRecord } from '../../core/types.ts'
 import type {
   CommitmentsRouteSuccessResponse,
   ConflictRouteSuccessResponse,
@@ -128,7 +128,7 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
   }
   const conflictShapeErr = checkOptionalFields(body, {
     strings: ['id', 'resolution'],
-    booleans: ['confirmUntrusted'],
+    booleans: ['confirmUntrusted', 'confirmConfidential'],
   })
   if (conflictShapeErr !== undefined) return conflictShapeErr
   if (typeof body.id !== 'string' || body.id.trim() === '') {
@@ -159,6 +159,9 @@ export async function handleConflict(ctx: Context, host: CabinetHostService, req
       // the server must not take any client's word for it without the explicit acknowledgement flag.
       if (target.untrusted && body.confirmUntrusted !== true) {
         return routeErr('This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.', 409, 'confirm_untrusted_required')
+      }
+      if (target.confidential === true && body.confirmConfidential !== true) {
+        return routeErr('This conflict carries confidential context; resend with confirmConfidential: true after the principal acknowledged it.', 409, 'confirm_confidential_required')
       }
       const targetDoc = openEditableBrainTarget(host, target.targetFile)
       if (!targetDoc.ok) return targetDoc.response
@@ -336,6 +339,7 @@ export async function handleMemoryProposal(ctx: Context, host: CabinetHostServic
             proposedClaim: target.bullet,
             sourceSessionId: target.sessionId,
             untrusted: target.untrustedContext,
+            ...(target.confidentialContext === true ? { confidential: true } : {}),
           })
           saveConflicts(host.dataDir, queued)
           // BUG-831: the conflict branch also dismisses the proposal, so it must record the DREAM
@@ -513,10 +517,15 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
   if (body.action === 'undo') {
     const opId = typeof body.opId === 'string' ? body.opId.trim() : ''
     if (opId === '') return routeErr('opId is required for undo.', 400)
-    // Read the conflict ledger before the undo mutates memory; a corrupt ledger must fail
-    // before a committed undo, never after it as an opaque 500.
-    const conflictsRes = loadConflicts(host.dataDir)
-    const conflicts = readValueOrUndefined(conflictsRes)
+    // Fail closed BEFORE the durable undo when the conflict ledger is corrupt/unreadable.
+    const preConflicts = loadConflicts(host.dataDir)
+    if (preConflicts.kind !== 'ok' && preConflicts.kind !== 'absent') {
+      return routeErr(
+        `conflicts.json is ${preConflicts.kind}; refusing to undo memory until the ledger is readable.`,
+        409,
+        'storage_corrupt',
+      )
+    }
     const undone = await facade.undoApply(opId)
     if (!undone.ok) {
       return routeErr(undone.error, undone.status, undone.errorCode, {
@@ -525,6 +534,17 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
         ...(undone.currentText !== undefined ? { currentText: undone.currentText } : {}),
       })
     }
+    // Undo may flip a linked conflict back to `pending`; read the ledger only after it commits so
+    // the response reflects fresh state instead of the pre-undo snapshot.
+    const conflictsRes = loadConflicts(host.dataDir)
+    if (conflictsRes.kind !== 'ok' && conflictsRes.kind !== 'absent') {
+      return routeErr(
+        `conflicts.json became ${conflictsRes.kind} during undo; the memory undo itself was applied.`,
+        500,
+        'storage_corrupt',
+      )
+    }
+    const conflicts = readValueOrAbsent(conflictsRes, [])
     return typedJsonRes<MemoryItemSuccessResponse>({
       ok: true,
       key: undone.record.targetFile,
@@ -533,7 +553,7 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       record: undone.record,
       ...selectMemoryProposalView(host.dataDir),
       recentMemoryApplies: facade.listRecentApplies(30),
-      ...(conflicts !== undefined ? { conflicts } : {}),
+      conflicts,
     })
   }
 
@@ -590,6 +610,16 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
         return routeErr(`memory-proposals.json is ${preProps.kind}; refusing to overwrite.`, 409)
       }
     }
+    // T8.1: accepted conflicts can back an edited line with no MemoryProposalRecord; read the
+    // conflict ledger before mutating so a corrupt ledger cannot be silently skipped (taint laundering).
+    let editConflicts: readonly MemoryConflict[] | undefined
+    if (itemAction === 'edit') {
+      const loadedConflicts = loadConflicts(host.dataDir)
+      if (loadedConflicts.kind !== 'ok') {
+        return routeErr(`conflicts.json is ${loadedConflicts.kind}; refusing to edit memory without taint provenance.`, 409, 'storage_corrupt')
+      }
+      editConflicts = loadedConflicts.value
+    }
     const applied = await facade.applyOperation({
       canonicalKey,
       sourceKind: 'manual_edit',
@@ -617,13 +647,28 @@ export async function handleMemoryItem(ctx: Context, host: CabinetHostService, r
       const props = [...readValueOrAbsent(loadedProps, [])]
       if ((itemAction === 'add' || itemAction === 'edit') && applied.normalizedBullet !== undefined) {
         const prior = itemAction === 'edit' ? findProposalForLine(props, targetLine, canonicalKey) : undefined
+        // T8.1: accepted conflicts / remember_preference conflicts produce an applied line without a
+        // MemoryProposalRecord. Fall back to the accepted conflict record so editing that line cannot
+        // launder its untrusted/confidential taint into DREAM/Sleep input.
+        let conflictPrior: { readonly untrusted: boolean; readonly confidential?: boolean; readonly sourceSessionId?: string } | undefined
+        if (itemAction === 'edit' && prior === undefined && editConflicts !== undefined) {
+          const bodyOf = (raw: string): string => raw.trim().replace(/^[-*•]\s+/u, '').trim()
+          const targetBody = bodyOf(targetLine)
+          conflictPrior = [...editConflicts].reverse().find(c =>
+            c.status === 'accept_proposed'
+            && c.targetFile === canonicalKey
+            && (bodyOf(c.proposedClaim) === targetBody || bodyOf(c.existingClaim) === targetBody))
+        }
+        const priorUntrusted = prior?.untrustedContext === true || conflictPrior?.untrusted === true
+        const priorConfidential = prior?.confidentialContext === true || conflictPrior?.confidential === true
         const record = createMemoryProposal({
           targetFile: canonicalKey,
           bullet: applied.normalizedBullet,
           origin: 'user-explicit',
-          untrustedContext: false,
+          untrustedContext: priorUntrusted,
+          ...(priorConfidential ? { confidentialContext: true } : {}),
           status: 'applied',
-          sessionId: prior?.sessionId ?? 'manual',
+          sessionId: prior?.sessionId ?? conflictPrior?.sourceSessionId ?? 'manual',
           sourceKind: 'manual_edit',
           editedAt: nowIso,
           nowIso,
@@ -812,6 +857,7 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
       status: 'pending',
       createdAt: new Date().toISOString(),
       sessionId,
+      sourceKind: 'pin',
     }
     saveMemoryProposals(host.dataDir, [...existing, proposal])
     const propView = selectMemoryProposalView(host.dataDir)

@@ -23,10 +23,12 @@ export {
   saveGrowthProposals,
   selectActiveGrowthProposals,
   slugifySkillName,
+  stripInvisibleControls,
   supersedePriorOptionalGrowthProposals,
   toGrowthProposalViews,
 } from './proposals.ts'
 export {
+  detectCrossSeatAlignmentIssues,
   exportDesensitizedSkillsBundle,
   extractKnowledgeGapCandidates,
   runSleepSynthesis,
@@ -35,9 +37,16 @@ export type {
   KnowledgeGapCandidate,
   SleepCorrectionSample,
 } from './sleep.ts'
+export type {
+  PruneGrowthProposalRecord,
+  RuleGrowthProposalRecord,
+} from './proposals.ts'
 export {
   loadGrowthTelemetry,
+  MAX_TELEMETRY_COUNTERS,
+  MAX_TELEMETRY_KEY_CHARS,
   recordGrowthHit,
+  recordGrowthHits,
   recordGrowthNegativeFeedback,
   recordKnowledgeGap,
   toggleGoldenDeliverable,

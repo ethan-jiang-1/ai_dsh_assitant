@@ -1246,7 +1246,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }
   })
 
-  it('spills >4,000 char dispatch settlement replies to .cabinet-dispatches/<dispatchId>.md with bounded wakeup envelope (S2)', async () => {
+  it('spills >4,000 char external dispatch replies under <dataDir>/shared/dispatches/untrusted/ (never the desk) with bounded wakeup envelope (S2/B2-P1-4)', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
 
@@ -1298,15 +1298,16 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     const records = loadDispatchRecords(harness.dataDir)
     if (records.kind !== 'ok') throw new Error('expected dispatch records on disk')
     const settled = records.value.find(d => d.title === '超长调研报告')!
-    const spillFile = join(harness.deskDir, '.cabinet-dispatches', `${settled.dispatchId}.md`)
+    const spillFile = join(harness.dataDir, 'shared', 'dispatches', 'untrusted', `${settled.dispatchId}.md`)
     expect(existsSync(spillFile)).toBe(true)
     expect(readFileSync(spillFile, 'utf8')).toBe(oversizedReply)
+    expect(existsSync(join(harness.deskDir, '.cabinet-dispatches', `${settled.dispatchId}.md`))).toBe(false)
 
     const wakeupMsg = chiefAgent.session.snapshotEvents().find(
       e => e.type === 'user/message' && (e.data as { source?: { kind?: string } }).source?.kind === '派单回传',
     )
     const wakeupText = JSON.stringify(wakeupMsg?.data ?? '')
-    expect(wakeupText).toContain('.cabinet-dispatches/')
+    expect(wakeupText).toContain('shared/dispatches/untrusted/')
     expect(wakeupText).toContain(settled.dispatchId)
     expect(wakeupText.length).toBeLessThan(3_000)
   })

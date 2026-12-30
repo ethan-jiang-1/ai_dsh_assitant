@@ -148,11 +148,13 @@ interface DiscoveredFile {
 
 function collectFilesForCollection(collection: ResolvedKnowledgeCollection): readonly DiscoveredFile[] {
   const files: DiscoveredFile[] = []
+  const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+  const fold = (value: string): string => (caseFold ? value.toLowerCase() : value)
   walkKnowledgeDirectoryTree(collection.rootPath, {
     sortEntries: true,
     onFile: (full, name, st) => {
       if (collection.excludedRoots !== undefined
-        && collection.excludedRoots.some(root => isInsideDir(full, root))) return
+        && collection.excludedRoots.some(root => isInsideDir(fold(full), fold(root)))) return
       if (!INDEXABLE_EXTS.has(extname(name).toLowerCase())) return
       files.push({
         collection,

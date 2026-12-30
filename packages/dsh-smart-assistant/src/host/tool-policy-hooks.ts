@@ -161,7 +161,9 @@ export function installToolPolicyHooks(ctx: Context, host: CabinetHostService): 
           // BUG-745 follow-up: some prompt sections are named by TOOL GROUP (`tool:schedule`),
           // not by a single tool name. Allow the group when any catalog tool in it is allowed.
           const groupAllowed = TOOL_CATALOG.some(e =>
-            e.name.startsWith(`${targetTool}_`) && host.isToolAllowedInSeatSurface(seat, e.name))
+            e.name.startsWith(`${targetTool}_`)
+            && !deniedNative.has(e.name)
+            && host.isToolAllowedInSeatSurface(seat, e.name))
           if (!HOST_OWN_TOOLS.has(targetTool) && !host.isToolAllowedInSeatSurface(seat, targetTool) && !groupAllowed) {
             continue
           }

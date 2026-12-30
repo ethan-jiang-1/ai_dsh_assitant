@@ -147,6 +147,7 @@ function isDreamLease(value: unknown): value is DreamLease {
     && typeof value.generation === 'number'
     && Number.isFinite(value.generation)
     && typeof value.expiresAt === 'string'
+    && Number.isFinite(Date.parse(value.expiresAt))
 }
 
 function isDreamRunResult(value: unknown): value is DreamRunResult {
@@ -222,6 +223,7 @@ function isNewConflictInput(value: unknown): value is NewConflictInput {
     && typeof value.proposedClaim === 'string'
     && typeof value.sourceSessionId === 'string'
     && typeof value.untrusted === 'boolean'
+    && (value.confidential === undefined || typeof value.confidential === 'boolean')
     && (value.nowIso === undefined || typeof value.nowIso === 'string')
 }
 
@@ -606,12 +608,14 @@ export function rebuildDreamStateFromDisk(dataDir: string, nowIso = new Date().t
   const lastTerminal = runs
     .filter(r => (r.status === 'completed' || r.status === 'empty') && r.result?.degraded !== true)
     .sort((a, b) => (Date.parse(b.completedAt ?? b.updatedAt) || 0) - (Date.parse(a.completedAt ?? a.updatedAt) || 0))[0]
-  const activeOrInterrupted = runs.find(r => r.status === 'running' || r.status === 'interrupted')
+  // Only a live `running` run owns `activeRunId`; historical `interrupted` runs are resumable via
+  // their staging file and must not be bound back to the active-run fence.
+  const activeRun = runs.find(r => r.status === 'running')
   const rebuilt: DreamStateIndex = {
     version: 1,
     generation: maxGen + 1,
     updatedAt: nowIso,
-    ...(activeOrInterrupted !== undefined ? { activeRunId: activeOrInterrupted.runId } : {}),
+    ...(activeRun !== undefined ? { activeRunId: activeRun.runId } : {}),
     ...(lastTerminal?.completedAt !== undefined || lastTerminal?.updatedAt !== undefined
       ? { lastDeepRunAt: lastTerminal.completedAt ?? lastTerminal.updatedAt }
       : {}),
@@ -680,9 +684,12 @@ export function pruneDreamRetention(dataDir: string, nowIso = new Date().toISOSt
     }
   }
 
-  // 2. Keep newest 20 terminal runs; active/interrupted runs are never pruned.
+  // 2. Keep newest 20 terminal runs; a live run and an interrupted run WITH a staging checkpoint
+  // are never pruned. Interrupted runs without staging can never resume, so they join the
+  // terminal retention pool instead of accumulating forever.
   const runs = listDreamRuns(dataDir)
-  const terminal = runs.filter(r => r.status === 'completed' || r.status === 'empty' || r.status === 'failed')
+  const terminal = runs.filter(r => r.status === 'completed' || r.status === 'empty' || r.status === 'failed'
+    || (r.status === 'interrupted' && loadDreamStaging(dataDir, r.runId).kind !== 'ok'))
   for (const staleRun of terminal.slice(DREAM_TERMINAL_RUNS_LIMIT)) {
     const runRel = asRelativePath(`${DREAM_RUNS_DIR}/${staleRun.runId}.json`)
     if (boundary !== undefined && runRel.kind === 'ok') boundary.remove(runRel.value)

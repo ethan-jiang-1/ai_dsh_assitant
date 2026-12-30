@@ -63,6 +63,8 @@ export interface PruneGrowthProposalRecord extends GrowthProposalBase {
   readonly previousLine?: string
   readonly writtenRelPath?: string
   readonly previousContent?: string
+  /** SHA-256 of the skill file observed when the prune proposal was created; apply refuses drift. */
+  readonly expectedSha256?: string
 }
 
 export interface TelemetryCounter {

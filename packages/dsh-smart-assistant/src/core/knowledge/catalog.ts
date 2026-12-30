@@ -29,6 +29,7 @@ import {
 import {
   KNOWLEDGE_CLASSIFICATIONS,
   KNOWLEDGE_TRUST_LEVELS,
+  type AuthorizedDir,
   type CabinetPresetId,
   type ClearanceLevel,
   type KnowledgeClassification,
@@ -576,6 +577,12 @@ export interface ResolveSeatKnowledgeOptions {
    * included solely as monotonic floor & nested `excludedRoots` inputs, never exposed to `seat`.
    */
   readonly otherSeatsKnowledge?: readonly KnowledgeCollectionSpec[]
+  /**
+   * Optional `authorizedDirs` declarations from OTHER seats in the manifest (B2-P2-3): confidential
+   * entries (including an omitted classification, which defaults to confidential) contribute only
+   * as monotonic floor and `excludedRoots` inputs, never exposed to `seat`.
+   */
+  readonly otherSeatsAuthorizedDirs?: readonly AuthorizedDir[]
   /** When true, also includes writable `advisors/<seatId>/topics/` as `${seat.id}-topics` for unified `kb_search`. */
   readonly includeTopics?: boolean
 }
@@ -597,7 +604,15 @@ function stricterClassification(a: KnowledgeClassification, b: KnowledgeClassifi
 export function resolveSeatKnowledgeCollections(
   options: ResolveSeatKnowledgeOptions,
 ): readonly ResolvedKnowledgeCollection[] {
-  const { dataDir, seat, sharedKnowledge, otherSeatsKnowledge, includeTopics = false, boundaries } = options
+  const {
+    dataDir,
+    seat,
+    sharedKnowledge,
+    otherSeatsKnowledge,
+    otherSeatsAuthorizedDirs,
+    includeTopics = false,
+    boundaries,
+  } = options
   const byId = new Map<string, ResolvedKnowledgeCollection>()
   // Every discovered / pack / seat / other-seat collection participates in the order-independent
   // monotonic floor and `excludedRoots` pass at the single exit (BUG-782, BUG-846, BUG-887, BUG-888).
@@ -693,6 +708,26 @@ export function resolveSeatKnowledgeCollections(
     if (col !== undefined) floorCollections.push(col)
   }
 
+  // 4c. Other seats' confidential `authorizedDirs` (B2-P2-3): a seat that greps/skips a shared
+  // parent must see them as an exclusion, and a same-root declaration must inherit their floor.
+  for (const dir of otherSeatsAuthorizedDirs ?? []) {
+    if (dir.classification !== undefined && dir.classification !== 'confidential') continue
+    floorCollections.push({
+      id: `sibling-authorized-${String(floorCollections.length)}`,
+      title: '',
+      description: '',
+      scope: 'seat',
+      path: dir.path,
+      rootPath: resolveCanonicalSync(expandMountPath(dir.path, boundaries?.userHome), dataDir),
+      classification: 'confidential',
+      trust: dir.trust ?? 'curated',
+      untrustedFiles: [],
+      readOnly: true,
+      docCount: 0,
+      source: 'seat',
+    })
+  }
+
   // 5. Optional seat-private `advisors/<seatId>/topics/` folded into unified `kb_search`.
   // BUG-652: `discoverKnowledgeDirectory` refuses a symlinked root; this branch did not, so
   // `advisors/<A>/topics -> advisors/<B>/topics` served B's private notes under A's clearance.
@@ -786,11 +821,16 @@ export function resolveUntrustedFiles(collectionRoot: string, raw: unknown): rea
 export function fileTrustForCollection(
   collection: ResolvedKnowledgeCollection,
   canonicalPath: string,
+  caseInsensitiveFs?: boolean,
 ): KnowledgeTrust {
   if (collection.trust === 'external-untrusted') return 'external-untrusted'
-  const target = resolveCanonicalSync(canonicalPath, collection.rootPath)
+  const caseFold = caseInsensitiveFs ?? CASE_FOLDING_PLATFORMS.has(process.platform)
+  const fold = (value: string): string => (caseFold ? value.toLowerCase() : value)
+  const target = fold(resolveCanonicalSync(canonicalPath, collection.rootPath))
   for (const file of collection.untrustedFiles) {
-    if (target === file) return 'external-untrusted'
+    if (target === fold(file) || target === fold(resolveCanonicalSync(file, collection.rootPath))) {
+      return 'external-untrusted'
+    }
   }
   return collection.trust
 }

@@ -68,6 +68,8 @@ export interface MemoryConflict {
   readonly proposedClaim: string
   readonly sourceSessionId: string
   readonly untrusted: boolean
+  /** True when either side carried confidential context and needs an explicit confirmation to accept. */
+  readonly confidential?: boolean
   readonly detectedAt: string
   readonly status: ConflictResolution
   readonly resolvedAt?: string
@@ -169,6 +171,8 @@ export interface SkillGrowthProposalRecord extends GrowthProposalBase {
   readonly targetSeats?: readonly string[]
   readonly previousContent?: string
   readonly writtenRelPath?: string
+  /** SHA-256 of the exact SKILL.md content written at apply time; revert refuses to clobber later edits. */
+  readonly appliedContentSha256?: string
 }
 
 export interface KnowledgeGrowthProposalRecord extends GrowthProposalBase {

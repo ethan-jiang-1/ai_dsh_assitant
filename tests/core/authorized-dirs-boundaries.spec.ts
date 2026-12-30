@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   checkHardGuardSync,
   compileToolPolicySnapshot,
+  isForbiddenAuthorizedDir,
   loadEffectiveCabinetManifest,
   validateSeatEntry,
   type SeatSpec,
@@ -224,5 +225,70 @@ describe('authorizedDirs boundary seams (BUG-664)', () => {
     expect(checkHardGuardSync(granted, 'write', { file_path: join(grant, 'b.txt'), content: 'x' })).toBeDefined()
     // ...while the same subject outside every grant is refused.
     expect(checkHardGuardSync(granted, 'read', { file_path: join(env.root, 'outside.txt') })).toBeDefined()
+  })
+
+  it('B2-P1-2: canonicalizes symlinked host boundaries before compare and rejects reserved system roots', () => {
+    const env = makeEnv()
+    const real = join(env.root, 'real')
+    const realHome = join(real, 'home')
+    const realDshHome = join(real, 'dsh')
+    const realData = join(realDshHome, 'cabinet')
+    for (const dir of [realHome, realDshHome, realData, join(realData, 'shared', 'confidential')]) {
+      mkdirSync(dir, { recursive: true })
+    }
+    const alias = join(env.root, 'alias')
+    symlinkSync(real, alias)
+    const boundaries = {
+      userHome: join(alias, 'home'),
+      dshHome: join(alias, 'dsh'),
+      dataDir: join(alias, 'dsh', 'cabinet'),
+    }
+    // The same directory spelled through the real path and a symlinked boundary alias must match.
+    expect(isForbiddenAuthorizedDir(realHome, boundaries)).toBeDefined()
+    expect(isForbiddenAuthorizedDir(join(realData, 'shared', 'confidential'), boundaries)).toBeDefined()
+    // A legitimate subdirectory of userHome stays admissible (no over-blocking).
+    expect(isForbiddenAuthorizedDir(join(realHome, 'projects'), boundaries)).toBeUndefined()
+
+    // Load seam: the alias cannot launder the home in, and reserved OS roots are refused.
+    expect(validateSeatEntry(seatRow(realHome), 'advisors/research/seat.yaml', undefined, boundaries).kind).toBe('corrupt')
+    for (const reserved of ['/etc', '/usr']) {
+      expect(
+        validateSeatEntry(seatRow(reserved), 'advisors/research/seat.yaml', undefined, boundaries).kind,
+        `${reserved} must be refused as an authorized root`,
+      ).toBe('corrupt')
+    }
+
+    // Enforcement seam: an external seat handed `/usr` through a hand-built manifest loses the grant.
+    const reservedCtx = (authorizedDirs: SeatSpec['authorizedDirs']): Parameters<typeof checkHardGuardSync>[0] => ({
+      dshHome: env.dshHome,
+      userHome: env.userHome,
+      dataDir: env.dataDir,
+      deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir,
+      seat: {
+        id: 'research', displayName: 'research', roleSummary: 'dirty seat', preset: 'cabinet-external',
+        clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs, skills: [], badge: 'R', color: '#112233',
+      },
+      sessionCwd: env.deskDir,
+      toolPolicy: compileToolPolicySnapshot(),
+    })
+    expect(checkHardGuardSync(
+      reservedCtx([{ path: '/usr', mode: 'read', classification: 'public' }]),
+      'read',
+      { file_path: '/usr/bin/env' },
+    )).toBeDefined()
+    // An alias boundary still judges the real home, so the guard drops a root pointing at it.
+    const aliasCtx: Parameters<typeof checkHardGuardSync>[0] = {
+      ...reservedCtx([{ path: realHome, mode: 'read', classification: 'internal' }]),
+      dshHome: boundaries.dshHome,
+      userHome: boundaries.userHome,
+      dataDir: boundaries.dataDir,
+      deskDir: join(realData, 'desk'),
+      confidentialDir: join(realData, 'shared', 'confidential'),
+      sessionCwd: join(realData, 'desk'),
+    }
+    mkdirSync(join(realData, 'desk'), { recursive: true })
+    writeFileSync(join(realHome, 'secret.txt'), 'HOME_SECRET\n', 'utf8')
+    expect(checkHardGuardSync(aliasCtx, 'read', { file_path: join(realHome, 'secret.txt') })).toBeDefined()
   })
 })

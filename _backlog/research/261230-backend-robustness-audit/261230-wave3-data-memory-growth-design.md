@@ -80,3 +80,36 @@ intent: 统一落盘数据的污点、密级、撤销与提示词预算不变量
 | 分叉点 | 最终拍板 | 被否备选 |
 |---|---|---|
 | **F3 · 快照预算与 DREAM 75% 阈值对齐** | **A：扩至 `maxChars = 18_000` 并前置预留 `USER.md`/`shared/MEMORY.md`**（确保 `2,500`/`3,000` 字符预算永不被静默截断，与 `computeMemoryPromptBudget` 100% 数学一致） | B：保持 `14_000` 总上限，压缩 `soulSection`（`3,500 → 2,500`）与 `seatSection`（`3,000 → 2,000`）腾出固定槽位 |
+
+## 六、实施与对抗审查补遗（Wave 3 落地记录）
+
+> 落地范围：T5 安全 P1（`.cabinet-dispatches` 迁出、`excludedRoots`/他席机密目录围栏、canonical/系统根、`session_recall` 密级与 LRU 水位线、SSRF 文档边界、P2 纵深）、T7 `ingest_knowledge` 溯源污点与 pending 队列、T8 记忆/冲突/撤销/规则、T9 `propose_skill`/DREAM 原子/遥测有界、F3 `18_000` 冻结快照预算。
+
+### 6.1 已落地实现（摘要）
+
+- **T5**：`spillOversizedDispatchReply` 迁至 `<dataDir>/shared/{confidential/dispatches, dispatches/untrusted, dispatches}/<safeId>.md`（机密 > 外源 > 干净），返回 canonical 绝对指针；`guard.ts` 将三仓纳入宿主只读/外源拒读，`taint` 将 untrusted 溢写根纳入 `isUntrustedReadTarget`；`dispatch-settlement` 传 dataDir 并更新测试。
+- **T5 围栏**：`guard.ts` 对 `isSubtreeTool`（grep/glob/verify/本地 MCP）覆盖 `excludedRoots`、他席机密 `authorizedDirs`/挂载根直接拒；`resolveSeatKnowledge*` 将他席机密 `authorizedDirs` 纳入密级地板与排他根；`isForbiddenAuthorizedDir` 对候选与 `userHome/dshHome/dataDir` 统一 canonicalize、并保留 reserved system roots 检查；`session_recall` 对非机密席位过滤 sealed/机密席位/污点/非 cabinet 预设/无主会话，`protectedSessionIds` 扩入 retired/30 天内可重开归档事项/活跃 primary-topic；taint sidecar `maxPersistedSessions=2000` + `evictedBeforeIso` 水位线（缺时间戳的旧调用保持状态语义）；`docs/contracts/security.md` 与 `_backlog/triggers.md` 记录只读上游 HttpFetchProvider DNS TOCTOU 边界与 `sync-dsh` 触发器；P2 包 `.credentials*` 段、`<dshHome>/{skills,profiles,packs}`、`findSymlinkBelowRoot` 原始段扫描、`read_mcp_resource` https 硬拒、`applyMatterContextAndOriginTaint`、casefold、`ensurePromptGuard` 组级检查。
+- **T7**：`ingestKnowledgeFile` 对 deliverable 读 `readHostDeliverableProvenance`（creator+contributor）：sealed/confidential 席 → `provenanceConfidential` → `sourceMayCarryConfidential` 持久化为 `confidentialContext`；external 席 → `provenanceUntrusted` → `effectiveTrust=external-untrusted` 且 `untrustedContext=true`；`shouldApplyNow` 在 `principalInitiated !== true` 且 `taint.untrustedInput || authoriallyUntrusted || provenanceUntrusted || effectiveTrust==='external-untrusted'` 任一为真时强制 `pending`（不落盘/不归档旧版）。新回归 `tests/host/ingest-provenance-pending.spec.ts`（sealed verifier 贡献者 & external 作者）并更新旧自动 applied 期望。
+- **T8**：UI memory-item edit 保留 `untrustedContext`/`confidentialContext`，undo 后重读 conflicts；`conflicts.json` 增 `confidential?`，`remember_preference`/`handleMemoryProposal` 传递，`handleConflict` 缺 `confirmConfidential` 返 409；`consolidate`：delete 与 rewrite 同冻结为冲突、`findConflictingLine`/contradicts 用初始快照、untrusted 伪造 contradicts 入 pendingDrafts、`BrainConsolidator` 走 `MemoryWriteFacade`；`resolveHunkStart` 纯删除 BOF/EOF 锚点唯一匹配/已复原 noop/失配升级 409；skill/prune 记 `appliedContentSha256`/`expectedSha256` 漂移拒 409；`recoverOnBootInternal` 补扫 committed 但 proposal/conflict 仍 pending 的日志；rule confirm/revert 经 facade + `findConflictingLine` + cap/snapshot；跨席 alignment 外源声明 `untrustedContext:true`。
+- **T9**：`propose_skill` 拒与内置技能同名 slug、校验长度上限（body 8000/description 300/title 80/failureMode 600）含 patch 模式、按 caller preset 固有污点拒跨档与非法 scope/targetSeatId；DREAM：`finishRunFailed`/follow-up 调度进 `brain:all`、manual 跳 60s 防抖、staging 损坏守卫、`publishStagingPlan` 预检全部账本并按 `lease → saveDreamRun → saveDreamState → deleteDreamStaging` 收尾、autoClean 仅替换被清理正文重算指纹、`dismissRunProposals` fail-closed 且先提案后抑制、单条驳回/撤回加 suppression、sleep input 排除 sealed 技能、`extractSessionCorrections` 缺失 source.kind fail-closed、`handlePinMemory` 写 `sourceKind:'pin'`、`isDreamLease` 有限 expiresAt、rebuild 只绑 running、prune 含无 staging interrupted；telemetry LRU 256/键 160 与 `kb_search` 批量落盘。
+- **F3=A**：`buildFrozenPromptSnapshot` 默认 `maxChars=18_000`，`pack.ts` `FROZEN_SNAPSHOT_DEFAULT_BUDGET=18_000`；`budgetLeft >= 5_500` 时**先预留** `USER.md` 2,500 与 `shared/MEMORY.md` 3,000（SOUL/seat 在之后；tiny 显式预算沿用 SOUL-first 以保 BUG-349）；新增 `tests/core/brain-and-verify.spec.ts` F3 回归（USER/SHARED tail marker 不截断）；`tests/host/prompt-and-schema-snapshot.spec.ts` `maxBrainChars: 18_000`，Rung-5 金标因 `propose_skill` description 更新已刷新；`checks/eval/suite.yaml` `prompt_sha` 更新为 `5866f38b…`。
+
+### 6.2 诚实未竟 / 边界
+
+- T5：`evictedBeforeIso` 对无会话创建时间的旧旁路调用只能保持原状态语义（无法判定水位线）；`ensurePromptGuard` 组级 disableNativeTools 无独立新测；`checks/eval/cases/cluster_lobby_matter_handoff.yaml` 仍残留旧 `.cabinet-dispatches/` 注释/ignored_prefixes（无害）。
+- T7：provenance 仅取 deliverable 目录顶层 `deliverables/<slug>` 键（嵌套子目录键查不到时的行为等同于“无归属”，不会额外 pending —— 这是已记录的落地取况；而**存在但损坏/不可读的 provenance 账本**已改为 fail-closed：同时视作 confidential+untrusted、强制 pending，并新增回归）。`principalInitiated === true` 仍可无视 untrusted 风险自动 applied（原 HTTP 人控语义保留）。
+- T8：旧版无 `appliedContentSha256` 的 skill/prune 提案保持旧无漂移检测行为（向后兼容）；DREAM auto-clean 部分指纹重算、manual 防抖跳过、sealed skill 排除、`handlePinMemory sourceKind` 等实现未逐一独立断言（仅有间接覆盖）。
+- T9：DREAM 无 staging 的 interrupted 运行进入 terminal retention（保留最近 20）而非立即删除。
+
+### 6.3 两路 fresh-context 对抗审查与修复（2026-12-30）
+
+- **审查**：`wave3-review-t5` 与 `wave3-review-t789` 各跑 4 枪（同厂 deepseek-v4.1-flash fresh context；非跨厂），初判均 FAIL。
+- **已修复的 P1/P2**：
+  - T5-P1：`guard.ts` 的 excludedRoots/他席机密目录围栏原先是单向的（只拒祖先目标），导致 `authorizedDirs` 覆盖父目录时对 `secret/board.md` 的 `read`/`grep` 绕过 → 改为 `inside(root, canonical) || inside(canonical, root)` 双向覆盖，并补 descendant read/grep 红→绿断言（`wave3-security-hardening.spec.ts`）。
+  - T8.1-P1：接受冲突后（无 `MemoryProposalRecord` 的 applied 行）再做 memory-item `edit` 时 taint 丢失 → `brain-routes.ts` 回退查询 `status === 'accept_proposed'` 的同文件冲突（proposed/existing claim 归一化比对），继承 `untrusted`/`confidential`；补回归（接受冲突 → edit → 新 proposal.confidentialContext=true）。
+  - T7-P2：损坏的 `deliverable-provenance.json` 原先 `readHostDeliverableProvenance` fail-open 返回 undefined → 新 `isDeliverableProvenanceLedgerUnreadable()`，损坏时把 deliverable 视作双风险强制 pending（并补 corrupt-ledger 回归）；`supersededRelPath` 改为只取 `ingestFileIntoKnowledgeDir` 实际返回的 `res.supersededRelPath`（dedupe 不再假报归档）。
+  - T8.3-P2：同一 batch 内同标题 append 被 initial-snapshot 规则误放过 → append 冲突同时对照 `initialText ?? working`（仍阻断 `[delete, append]`，恢复 batch 内 append 仲裁）。
+  - T8.4-P2：纯删除 hunk 在 clampedExpected 恰逢重复 anchor 对时绕过唯一搜索 → `insertedLines.length === 0` 时不再走 clamped 快速路径，统一唯一 anchor 搜索/歧义升级 needs_attention。
+  - F3-P2：`budgetLeft >= 5_500` 未计 header 长度且极大 fixed header 会挤占 → 以精确 `CORE_MEMORY_RESERVE`（两个 header + 2,500 + 3,000 + 分隔）判定，并在 fixed header 过长时先 clamp header 以保住 USER/shared 全量预算。
+- **未修/保留**（明确不声称已解决）：T7.4 pending→confirm 可读性/源哈希漂移重检、失败回滚 index.yaml、`buildIngestKnowledgeTool` `collectionId`/`sourceCoordinate`、HTTP `ingest-deliverable` 的 `targetSeatId` 仍未实现；provenance 顶层键假设与 512 条 eviction 遗忘历史归属未改；`evictedBeforeIso` 对无 createdAt 的直接 taint 调用只能保持状态语义；`verify-deliverable-tool.ts` 自带 guard ctx 未接 `otherSeatSensitiveRoots`（当前只读，潜在）；`notes/implemented/..`、`probes/diagnose/nightly-invariants.ts`、eval 用例 YAML 仍残留旧 `.cabinet-dispatches` 文案（无运行时影响；改 eval cases 会牵动 dataset_sha，本波未动）。
+- **验证**：见 issue 切片台账；最终以实际跑的 `pnpm check` / `pnpm verify:fast` 为准。

@@ -25,10 +25,12 @@ import {
   PROMPT_INJECTION_RE,
   UNTRUSTED_URL_RE,
   applyMemoryBullet,
+  findConflictingLine,
   hasUntrustedUrl,
   revertMemoryBullet,
   stripInvisibleMemoryChars,
 } from '../brain/proposals.ts'
+import { checkMemoryCap } from '../brain/memory-guard.ts'
 import {
   assertLedgerWritableOrQuarantine,
   ensureWorkspaceDirectory,
@@ -66,14 +68,18 @@ export type {
 
 export const GROWTH_PROPOSALS_REL = 'shared/growth-proposals.json'
 export const MAX_GROWTH_PROPOSALS = 60
-export const MAX_SKILL_DESCRIPTION_CHARS = 500
+export const MAX_SKILL_DESCRIPTION_CHARS = 300
 export const MAX_LEARNED_SKILL_LINES = 120
+export const MAX_SKILL_BODY_CHARS = 8_000
+export const MAX_SKILL_FAILURE_MODE_CHARS = 600
+export const MAX_SKILL_TITLE_CHARS = 80
 
 export interface SkillLintInput {
   readonly name: string
   readonly title?: string
   readonly description: string
   readonly body: string
+  readonly failureMode?: string
   readonly untrustedContext: boolean
 }
 
@@ -83,6 +89,10 @@ export type SkillLintResult =
 
 export function stripInvisibleControls(text: string): string {
   return stripInvisibleMemoryChars(text).trim()
+}
+
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
 /** Generate a strict DSH-compliant ASCII kebab-case skill slug (`SKILL_NAME_RE`). */
@@ -109,6 +119,9 @@ export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
   if (!SKILL_NAME_RE.test(name)) {
     return { ok: false, reason: `Skill name "${name}" must be strict ASCII kebab-case matching ${SKILL_NAME_RE.source}.` }
   }
+  if (Array.from(title).length > MAX_SKILL_TITLE_CHARS) {
+    return { ok: false, reason: `Skill title exceeds ${MAX_SKILL_TITLE_CHARS} chars.` }
+  }
   if (desc === '') {
     return { ok: false, reason: 'Skill description (with trigger conditions) is required.' }
   }
@@ -117,6 +130,12 @@ export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
   }
   if (body === '') {
     return { ok: false, reason: 'Skill body cannot be empty.' }
+  }
+  if (Array.from(body).length > MAX_SKILL_BODY_CHARS) {
+    return { ok: false, reason: `Skill body exceeds ${MAX_SKILL_BODY_CHARS} chars.` }
+  }
+  if (input.failureMode !== undefined && Array.from(stripInvisibleControls(input.failureMode)).length > MAX_SKILL_FAILURE_MODE_CHARS) {
+    return { ok: false, reason: `Skill failure mode exceeds ${MAX_SKILL_FAILURE_MODE_CHARS} chars.` }
   }
   const lineCount = body.split(/\r?\n/u).length
   if (lineCount > MAX_LEARNED_SKILL_LINES) {
@@ -197,9 +216,12 @@ export function applyFailureModePatch(
   // BUG-975: fold line/paragraph breaks so failure-mode bullets can never inject new Markdown headings.
   const clean = stripInvisibleControls(failureModeLine)
     .replace(/[\r\n\u2028\u2029]+/gu, ' ')
-    .replace(/^[-*•]\s*/u, '')
+    .replace(/^[-*•]\s+/u, '')
     .trim()
   if (clean === '') return { ok: false, reason: 'Failure mode text cannot be empty.' }
+  if (Array.from(clean).length > MAX_SKILL_FAILURE_MODE_CHARS) {
+    return { ok: false, reason: `Failure mode text exceeds ${MAX_SKILL_FAILURE_MODE_CHARS} chars.` }
+  }
   if (PROMPT_INJECTION_RE.test(clean.normalize('NFKC'))) {
     return { ok: false, reason: 'Failure mode patch rejected by static anti-injection guard.' }
   }
@@ -344,6 +366,8 @@ export function isGrowthProposalRecord(value: unknown): value is GrowthProposalR
     && isOptionalString(r.appliedBullet)
     && isOptionalString(r.previousLine)
     && isOptionalBoolean(r.appliedNoop)
+    && isOptionalString(r.appliedContentSha256)
+    && isOptionalString(r.expectedSha256)
 }
 
 export function loadGrowthProposals(dataDir: string): ReadResult<readonly GrowthProposalRecord[]> {
@@ -649,6 +673,7 @@ export function applySkillProposalOnDisk(
   if (written.kind !== 'ok') {
     return { ok: false, reason: `Cannot write skill "${relPath}": ${describeFailure(written) ?? written.kind}` }
   }
+  const appliedContentSha256 = sha256Hex(finalMarkdown)
 
   return {
     ok: true,
@@ -661,6 +686,7 @@ export function applySkillProposalOnDisk(
       skillDescription: description,
       skillBody: body,
       writtenRelPath: relPath,
+      appliedContentSha256,
       ...(prevContent !== undefined ? { previousContent: prevContent } : {}),
     },
   }
@@ -703,14 +729,55 @@ export function revertSkillProposalOnDisk(
   if (resolveContainedSkillFilePath(dataDir, relPath) === undefined) {
     return { ok: false, reason: `Skill revert path is invalid or traverses a symlink: "${relPath}".` }
   }
-  if (proposal.previousContent !== undefined) {
-    const rel = asRelativePath(relPath)
-    if (rel.kind !== 'ok') return { ok: false, reason: `Skill revert path is invalid: "${relPath}".` }
-    const openedRes = openMutationBoundary(dataDir)
-    if (openedRes.kind !== 'ok') {
-      return { ok: false, reason: `Skill revert path is unavailable: "${relPath}" (${describeFailure(openedRes) ?? openedRes.kind}).` }
+  const rel = asRelativePath(relPath)
+  if (rel.kind !== 'ok') return { ok: false, reason: `Skill revert path is invalid: "${relPath}".` }
+  const openedRes = openMutationBoundary(dataDir)
+  if (openedRes.kind !== 'ok') {
+    return { ok: false, reason: `Skill revert path is unavailable: "${relPath}" (${describeFailure(openedRes) ?? openedRes.kind}).` }
+  }
+  const opened = openedRes.value
+  const currentRead = opened.readText(rel.value)
+  if (currentRead.kind !== 'ok' && currentRead.kind !== 'absent') {
+    return { ok: false, reason: `Skill revert path is not readable: "${relPath}".` }
+  }
+  const currentContent = readValueOrAbsent(currentRead, '')
+  const alreadyRestored = currentRead.kind === 'ok'
+    && proposal.previousContent !== undefined
+    && currentContent === proposal.previousContent
+  if (proposal.kind === 'prune') {
+    // After a prune the file must be absent; restoring over a file that someone recreated would
+    // silently clobber their new content.
+    if (alreadyRestored) {
+      return { ok: true, record: { ...proposal, status: 'reverted', resolvedAt: new Date().toISOString() } }
     }
-    const written = openedRes.value.writeTextSync(rel.value, proposal.previousContent)
+    if (currentRead.kind === 'ok') {
+      return { ok: false, reason: `Skill "${relPath}" was recreated after it was pruned; refusing to overwrite it.` }
+    }
+    if (proposal.previousContent === undefined) {
+      return { ok: false, reason: 'Prune proposal has no saved content to restore.' }
+    }
+    const written = opened.writeTextSync(rel.value, proposal.previousContent)
+    if (written.kind !== 'ok') {
+      return { ok: false, reason: `Cannot revert skill "${relPath}": ${describeFailure(written) ?? written.kind}` }
+    }
+    return {
+      ok: true,
+      record: { ...proposal, status: 'reverted', resolvedAt: new Date().toISOString() },
+    }
+  }
+  if (alreadyRestored) {
+    return { ok: true, record: { ...proposal, status: 'reverted', resolvedAt: new Date().toISOString() } }
+  }
+  if (proposal.appliedContentSha256 !== undefined) {
+    if (currentRead.kind !== 'ok') {
+      return { ok: false, reason: `Skill "${relPath}" was removed after it was applied; refusing to overwrite it.` }
+    }
+    if (sha256Hex(currentContent) !== proposal.appliedContentSha256) {
+      return { ok: false, reason: `Skill "${relPath}" changed on disk since it was applied; refusing to overwrite later edits.` }
+    }
+  }
+  if (proposal.previousContent !== undefined) {
+    const written = opened.writeTextSync(rel.value, proposal.previousContent)
     if (written.kind !== 'ok') {
       return { ok: false, reason: `Cannot revert skill "${relPath}": ${describeFailure(written) ?? written.kind}` }
     }
@@ -754,6 +821,14 @@ export function pruneLearnedSkillOnDisk(
     if (read.kind !== 'ok') return { ok: false, reason: `Skill prune target is not readable: "${relPath}".` }
     prevContent = read.value
   }
+  if (proposal.expectedSha256 !== undefined) {
+    if (prevContent === undefined) {
+      return { ok: false, reason: `Skill prune target "${relPath}" is already gone; refusing to prune again.` }
+    }
+    if (sha256Hex(prevContent) !== proposal.expectedSha256) {
+      return { ok: false, reason: `Skill "${relPath}" changed on disk since the prune was proposed; refusing to delete it.` }
+    }
+  }
   removeFileAndEmptyParent(dataDir, relPath)
   return {
     ok: true,
@@ -779,7 +854,7 @@ export function applyRuleProposalOnDisk(
   if (resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md']) === undefined) {
     return { ok: false, reason: `Rule target path escapes cabinet home: "${relPath}".` }
   }
-  const rawLine = stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
+  const rawLine = stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s+/u, '').trim()
   if (rawLine === '') return { ok: false, reason: 'Rule proposal lineText is empty.' }
   if (PROMPT_INJECTION_RE.test(rawLine)) return { ok: false, reason: 'Rule proposal rejected by static anti-injection guard.' }
 
@@ -795,6 +870,15 @@ export function applyRuleProposalOnDisk(
     return { ok: false, reason: `Rule target path is not readable: "${relPath}".` }
   }
   const prevContent = readValueOrAbsent(prevRead, '')
+  // BUG-971 parity: a rule sharing a heading with a different standing line must not silently
+  // overwrite it — freeze the decision for the principal instead.
+  const conflicting = findConflictingLine(prevContent, rawLine)
+  if (conflicting !== undefined) {
+    return {
+      ok: false,
+      reason: `Rule conflicts with an existing memory line under the same heading: "${conflicting}".`,
+    }
+  }
   const applied = applyMemoryBullet(prevContent, rawLine, relPath, {
     untrustedContext: proposal.untrustedContext,
   })
@@ -844,7 +928,7 @@ export function revertRuleProposalOnDisk(
       },
     }
   }
-  const bullet = proposal.appliedBullet ?? stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
+  const bullet = proposal.appliedBullet ?? stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s+/u, '').trim()
   if (bullet === '') {
     return { ok: false, reason: 'Rule proposal lacks appliedBullet text for revert.' }
   }
@@ -864,6 +948,8 @@ export function revertRuleProposalOnDisk(
   if (!reverted.removed) {
     return { ok: false, reason: `Rule bullet is no longer present in ${relPath}; nothing to revert.` }
   }
+  const capErr = checkMemoryCap(currentContent, reverted.nextText, relPath)
+  if (capErr !== undefined) return { ok: false, reason: capErr }
   const written = opened.writeTextSync(rel.value, reverted.nextText)
   if (written.kind !== 'ok') {
     return { ok: false, reason: `Cannot revert rule target "${relPath}": ${describeFailure(written) ?? written.kind}` }

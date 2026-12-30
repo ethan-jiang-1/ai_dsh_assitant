@@ -56,6 +56,20 @@ export interface ConsolidationApplyResult {
 
 export const UNTRUSTED_MAX_IMPORTANCE = 2
 
+/** Return the bullet body (without marker) of the first on-disk bullet matching `rawClaim`. */
+function findExistingBulletBody(currentText: string, rawClaim: string): string | undefined {
+  const claim = rawClaim.trim()
+  if (claim === '') return undefined
+  const claimBody = claim.replace(/^\s*[-*•]\s+/u, '')
+  for (const line of currentText.split(/\r?\n/u)) {
+    const trimmed = line.trim()
+    if (!/^\s*[-*•]\s+/u.test(trimmed)) continue
+    const body = trimmed.replace(/^\s*[-*•]\s+/u, '')
+    if (trimmed === claim || body === claimBody) return body
+  }
+  return undefined
+}
+
 /**
  * Build the concise, tool-less reflection prompt (B6 + B7).
  */
@@ -160,6 +174,9 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
   }
 
   const rawOps = (parsed as { operations: unknown[] }).operations
+  // Conflict checks always compare against the initial snapshot so an earlier op in the same batch
+  // (e.g. `delete` followed by `append`) cannot erase the standing rule and slip a silent overwrite.
+  const initialText = input.currentMemory
   let working = input.currentMemory
   let appliedCount = 0
   let skippedCount = 0
@@ -167,6 +184,28 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
   let capWarning: string | undefined
   const newConflicts: NewConflictInput[] = []
   const pendingDrafts: PendingMemoryDraft[] = []
+
+  const queueUntrustedDraft = (
+    targetText: string,
+    op: ConsolidationOpKind,
+    text: string,
+    importance: number,
+  ): boolean => {
+    let draftText = targetText
+    if (text !== '') {
+      const normDraft = normalizeMemoryBullet(text, { untrustedContext: true })
+      if (!normDraft.ok) return false
+      draftText = normDraft.bullet
+    }
+    pendingDrafts.push({
+      targetFile: input.targetFile,
+      op,
+      text: draftText,
+      importance,
+      reason: 'untrusted-input-cap',
+    })
+    return true
+  }
 
   for (const item of rawOps) {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) {
@@ -199,7 +238,18 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
 
     // Conflict freeze: contradicting facts NEVER overwrite silently
     if (contradicts !== '') {
-      let proposedClaim = `[delete] ${targetText}`
+      const verifiedExisting = findExistingBulletBody(initialText, contradicts)
+      // BUG-933 parity: an untrusted turn may only cite a `contradicts` claim that really exists as
+      // a disk bullet; a fabricated one falls through to the pending-draft quarantine below.
+      if (verifiedExisting === undefined && input.untrustedInput) {
+        if (!queueUntrustedDraft(targetText, op, text, importance)) {
+          skippedCount += 1
+          degraded = true
+        }
+        continue
+      }
+      const existingClaim = verifiedExisting ?? contradicts
+      let proposedClaim = `[delete] ${op === 'delete' ? existingClaim : targetText.replace(/^\s*[-*•]\s+/u, '')}`
       if (text !== '') {
         const normClaim = normalizeMemoryBullet(text, { untrustedContext: input.untrustedInput })
         if (!normClaim.ok) {
@@ -211,7 +261,7 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       }
       newConflicts.push({
         targetFile: input.targetFile,
-        existingClaim: contradicts,
+        existingClaim,
         proposedClaim,
         sourceSessionId: input.sessionId,
         untrusted: input.untrustedInput,
@@ -221,23 +271,10 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
 
     // Untrusted input quarantine: cap importance & route to pending drafts, never auto-mutate memory
     if (input.untrustedInput) {
-      let draftText = targetText
-      if (text !== '') {
-        const normDraft = normalizeMemoryBullet(text, { untrustedContext: true })
-        if (!normDraft.ok) {
-          skippedCount += 1
-          degraded = true
-          continue
-        }
-        draftText = normDraft.bullet
+      if (!queueUntrustedDraft(targetText, op, text, importance)) {
+        skippedCount += 1
+        degraded = true
       }
-      pendingDrafts.push({
-        targetFile: input.targetFile,
-        op,
-        text: draftText,
-        importance,
-        reason: 'untrusted-input-cap',
-      })
       continue
     }
 
@@ -255,7 +292,10 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       )
       if (existingBullets.has(norm.bullet)) continue
       // BUG-932: check heading/topic conflict on append (parity with rewrite & dream/plan.ts).
-      const conflictLine = findConflictingLine(working, norm.bullet)
+      // Compare against BOTH the initial snapshot (blocks `[delete, append]` overwrite bypass) and
+      // the current working text (restores same-batch same-heading append arbitration).
+      const conflictLine = findConflictingLine(initialText, norm.bullet)
+        ?? (working !== initialText ? findConflictingLine(working, norm.bullet) : undefined)
       if (conflictLine !== undefined) {
         newConflicts.push({
           targetFile: input.targetFile,
@@ -297,15 +337,15 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       }
       newConflicts.push({
         targetFile: input.targetFile,
-        existingClaim: targetText,
+        existingClaim: existingLine.trim().replace(/^\s*[-*•]\s+/u, ''),
         proposedClaim: norm.bullet,
         sourceSessionId: input.sessionId,
         untrusted: false,
       })
       continue
     } else {
-      // Delete ONLY the single addressed bullet line (BUG-167 + BUG-194 + BUG-699 + BUG-932):
-      // never wipe matching non-bullet headings/prose lines or sibling duplicates.
+      // BUG-699 parity: a background `delete` is never trusted to silently remove a standing rule —
+      // freeze it as a `[delete]` conflict for the principal, exactly like `rewrite`.
       const normalizedTarget = targetText.trim().replace(/^[-*•]\s+/u, '')
       const isTargetLine = (line: string): boolean => {
         const trimmed = line.trim()
@@ -319,9 +359,15 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
         degraded = true
         continue
       }
-      candidate = lines
-        .filter((_, idx) => idx !== matchIdx)
-        .join('\n')
+      const existingClaim = (lines[matchIdx] ?? '').trim().replace(/^\s*[-*•]\s+/u, '')
+      newConflicts.push({
+        targetFile: input.targetFile,
+        existingClaim,
+        proposedClaim: `[delete] ${existingClaim}`,
+        sourceSessionId: input.sessionId,
+        untrusted: false,
+      })
+      continue
     }
 
     const capErr = checkMemoryCap(working, candidate, input.targetFile)

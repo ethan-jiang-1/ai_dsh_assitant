@@ -38,6 +38,7 @@ import {
   recordGrowthNegativeFeedback,
   saveConflicts,
   saveDreamRun,
+  saveDreamStaging,
   saveDreamState,
   saveMemoryApply,
   saveMemoryProposals,
@@ -370,6 +371,7 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
     // Phase C: Breakpoint 4 (staging crash) & Breakpoint 5 (partial publish idempotency)
     {
       let crashedAtStaging = false
+      let capturedStaging: { readonly run: DreamRunRecord; readonly plan: DreamStagingPlan } | undefined
       const h3 = await createMinimalDreamContext({
         rootDir: root,
         defaultModel: { provider: 'mock', model: 'mock-low' },
@@ -383,9 +385,11 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
           }],
         }),
         dreamOptions: {
-          onStageCheckpoint: (stage) => {
+          onStageCheckpoint: (stage, run) => {
             if (stage === 'publish' && !crashedAtStaging) {
               crashedAtStaging = true
+              const staged = loadDreamStaging(dataDir, run.runId)
+              if (staged.kind === 'ok') capturedStaging = { run, plan: staged.value }
               throw new Error('simulated process crash at staging')
             }
           },
@@ -395,7 +399,14 @@ describe('Slice D3: MemoryWriteFacade & DreamCoordinator fault-tolerant host orc
       await req.runPromise
       expect(h3.llmCalls.length).toBe(1)
 
-      const stagedRun = listDreamRuns(dataDir)[0]!
+      // The in-process error handler marks the run failed and clears its staging; replay the
+      // on-disk state a real process death (before that handler could run) would leave behind:
+      // run still `running`, staging immutable plan still present.
+      expect(capturedStaging).toBeDefined()
+      if (capturedStaging === undefined) return
+      saveDreamStaging(dataDir, capturedStaging.plan)
+      saveDreamRun(dataDir, { ...capturedStaging.run, status: 'running' })
+      const stagedRun = listDreamRuns(dataDir).find(r => r.runId === capturedStaging?.run.runId)!
       expect(loadDreamStaging(dataDir, stagedRun.runId).kind).toBe('ok')
       // Simulate mid-publish partial write: pre-write one matching opKey proposal into memory-proposals.json
       const plan = (loadDreamStaging(dataDir, stagedRun.runId) as { readonly kind: 'ok'; readonly value: DreamStagingPlan }).value

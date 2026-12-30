@@ -5,15 +5,20 @@
 通过工具物理裁剪 + Host 级同步双防线（`'tools/pre-execute'` 最前端与不可推翻的 `ctx.tools.guard`），拆散「**私密数据 + 不可信外部输入 + 外发/Shell 执行**」三要素：
 
 ### 1. 全席硬拒敏感面与 `web_fetch` 双层 SSRF 防护
-- **敏感目录与凭据**：所有席位及其子代理硬拒读写 `<dshHome>/.credentials*`、`~/.ssh`、`~/.aws`、`~/.gnupg`；按路径段名无条件拒绝任何落在 `.ssh` / `.aws` / `.gnupg` / `.netrc` / `.npmrc` / `.pypirc` 内的目标（与 `userHome` 无关，不因挂载根合规放开）。
+- **敏感目录与凭据**：所有席位及其子代理硬拒读写 `<dshHome>/.credentials*`、`~/.ssh`、`~/.aws`、`~/.gnupg`；`<dshHome>` 下任意 `.credentials*` 路径段（含 `.credentials/<file>` 目录形态）同样拒绝；按路径段名无条件拒绝任何落在 `.ssh` / `.aws` / `.gnupg` / `.netrc` / `.npmrc` / `.pypirc` 内的目标（与 `userHome` 无关，不因挂载根合规放开）。`<dshHome>/{skills,profiles,packs}` 为宿主拥有的运行态目录，任何席位不得经底层文件工具写入。
 - **URL 与高危工具**：URL 仅允许正向白名单 `https?://` 与 `about:blank`（拒绝 `file:`、`data:`、`javascript:`、`view-source:`、`vbscript:` 及控制字符混淆）；硬拒 `mcp__playwright-mcp__browser_run_code_unsafe`。
 - **Layer 1（纯同步 SSRF）**：对 `web_fetch` 及公网抓取/浏览器 MCP 工具，硬拒内嵌凭据、`localhost`/`*.local`/`*.internal`/`*.home.arpa`/单段主机名，以及回环、私网、CGNAT、链路本地/云元数据、多播保留的 IPv4/IPv6 与 IPv4-mapped IPv6。
 - **Layer 2（异步 DNS 防重绑定）**：按与 `dsh-http-proxy` 一致的代理判定语义（scheme slot / `ALL_PROXY` 回退 / `NO_PROXY` / SOCKS 拒绝）仅在真正走已接受的 HTTP(S) 代理时跳过直连检查，其余一律执行多地址 DNS 解析拦截私网重绑定（兼容代理环境 Fake-IP）；同样覆盖任意 `mcp__*` 工具参数中的 `http(s)` URL。
+- **DNS TOCTOU 剩余边界（上游只读）**：Layer 2 的 DNS 解析发生在工具执行前预检（tools/pre-execute 事件）期，而真正建立连接的是只读上游 `HttpFetchProvider`（`vendor/dsh/packages/web/web-fetch-http/src/provider.ts`）：其 `undici.fetch` 会在连接时重新解析域名并可跟随同源 `3xx` 重定向，伴生 MCP 服务也自行发起请求。插件层无法把预检得到的 IP 钉进 socket；高安全部署必须以网络层出口策略或钉死解析/出站的 HTTP(S) 代理（同一套私网与元数据地址黑名单）兜底。每次 `pnpm sync-dsh` 推进钉位后需复核上游是否提供连接级 lookup 钩子或已内置 IP 钉定。
 
 ### 2. `cabinet-external` 读围栏与挂载根边界
 - 无 Shell、无跨会话检索；同步硬拒读 `<dshHome>/sessions/`、`confidential/`、其他幕僚目录及未显式授权外部路径。
+- 递归检索工具（`grep` / `glob` / `verify_deliverable` / 本地 `pathSemantics` MCP）不得覆盖任一知识集合的 `excludedRoots` 或其他席位的机密 `authorizedDirs` / 知识根；其他席位的机密 `authorizedDirs` 同时进入单调密级地板与 `excludedRoots`，不因父集合/父授权目录公有而经子树枚举泄漏。
+- `session_recall` 服从调用席 `clearance`：非 `confidential` 席位过滤 `cabinet-sealed`、机密席位（含其子代理/事项）、`confidentialRead` 污点以及非 cabinet/未知预设命中；`confidential` 席位保留既有召回与 `touchedSealed`/`touchedExternal` 传导，非 cabinet 预设 fail-closed 视同双污点。污点 sidecar 上限 `2000` 条非保护会话，保护集含 `currentSessionId`/`retiredSessionIds`、可重开归档事项与活跃 `primary-topic`；发生 LRU 驱逐时写 `evictedBeforeIso` 水位线，对早于水位线且不在保护集内的历史会话按双污点 fail-closed。
+- 超长派单回传不再写入共享工作台 `<deskDir>/.cabinet-dispatches/`，改由 `SafeBoundaryFs` 落在 `<dataDir>/shared/` 下按密级/可信度分仓：`shared/confidential/dispatches/`（机密/`cabinet-sealed`）、`shared/dispatches/untrusted/`（`cabinet-external`/`web-tainted`，并入 `getUntrustedRootsForTaint` / `isUntrustedReadTarget`）、`shared/dispatches/`（干净内部）。全部溢写目录宿主只读、任何席位不可写、`cabinet-external` 不可读；读取机密溢写触发 `confidentialRead`。
 - **`authorizedDirs` 与 `scope: mount` 知识集合**（加载校验与运行期共用同一边界集，fail-closed）：
-  - 符号链接不得把根目录放大到 `$HOME`、`<dshHome>`、`<dataDir>`、`shared/confidential/` 或其祖先。
+  - 候选路径与全部非空宿主边界（`userHome` / `dshHome` / `dataDir`）先经 `resolveCanonicalSync` 规范化再比较（覆盖 macOS `/var`→`/private/var` 与软链 `DSH_HOME`），操作系统保留根（`/etc`、`/usr`、`/System` 等）及其后代一律拒绝。
+  - 符号链接不得把根目录放大到 `$HOME`、`<dshHome>`、`<dataDir>`、`shared/confidential/` 或其祖先；`<symlink>/..` 一类路径按原始路径段逐级 `lstat`，不会先经词法折叠抹掉软链段。
   - `<dshHome>` 下宿主运行态（`attachments/`、`agents/`、`sessions/`）一律非数据根，仅 `<dshHome>/cabinet` 及其子树例外。
   - 可分发蓝图包编译期硬拒 `authorizedDirs` 与 `scope: mount`（安装后由主人在 `cabinet.yaml` 补齐）。
   - 导入外部席位包时强制重置 `canDispatch: false` / `canConsult: []` 并剥离 `retiredSessionIds`。
@@ -77,7 +82,7 @@
   - `mcp__<server>__<action>` 按服务段及整词动作（`fetch`/`fetch_url`/`web_search`/`navigate`/`goto`）识别浏览器/抓取工具，避免误伤业务动作；写语义采用读动词白名单（`download`/`export`/`screenshot`/`dump` 等落盘动词为写，未知动词默认写），仅主人 `tool-policies.yaml` 声明 `risk: read` 可放宽「枚举不到」的动词（已知写动词不可改读）。
   - 路径围栏按**参数值**识别本地位置（绝对路径、`~`、`./`、`..` 穿越），不依赖固定键名；负向围栏对不存在的目标同样生效，正向白名单仅判磁盘已存在路径，避免误伤业务路由串（`/graphql`）。
   - MCP 资源工具优先匹配显式规则，否则继承所属 server 允许工具的最严风险与污点要求。
-- **动态外联与致命三角**：持有 `confidentialRead` 时同步硬拒公网/浏览器工具及带 `http(s)://` 参数的 `mcp__*`，无外链的已授权伴生 MCP/资源工具必经载荷 SHA-256 审批；同时持有 `confidentialRead` 与 `untrustedInput` 时同步硬拒全部外联。
+- **动态外联与致命三角**：持有 `confidentialRead` 时同步硬拒公网/浏览器工具及带 `http(s)://` 参数的 `mcp__*` 与 `read_mcp_resource`，无外链的已授权伴生 MCP/资源工具必经载荷 SHA-256 审批；同时持有 `confidentialRead` 与 `untrustedInput` 时同步硬拒全部外联。
 - **四面围堵与事务性降权**：
   - (A) 受限档与未知 `mcp__*` 先装新层再释旧层进行事务性 `tools.restrict`（安装异常立即 `allow: []` 锁死非宿主工具），随预设切换与工具变化实时刷新。
   - (B) 系统提示组装阶段裁剪未授权 `tool:<name>` / `mcp:<server>` 段并重写或移除 `mcp-resource-servers`。

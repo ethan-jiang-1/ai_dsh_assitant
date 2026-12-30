@@ -40,6 +40,8 @@ export interface SleepExistingSkill {
   readonly body: string
   readonly updatedAtMs?: number
   readonly relPath?: string
+  /** SHA-256 of the raw SKILL.md bytes as listed; prune proposals refuse drift when present. */
+  readonly contentSha256?: string
 }
 
 export interface SleepCorrectionSample {
@@ -289,6 +291,7 @@ export function analyzeActivePruning(input: SleepSynthesisInput): readonly Prune
       evidence: [`hits=${String(hits)}`, `negativeCount=${String(neg)}`, ...(stat?.lastHitAt ? [`lastHitAt=${stat.lastHitAt}`] : [])],
       skillSlug: sk.slug,
       ...(sk.relPath !== undefined ? { targetFile: sk.relPath } : {}),
+      ...(sk.contentSha256 !== undefined ? { expectedSha256: sk.contentSha256 } : {}),
     })
   }
   return out
@@ -327,6 +330,7 @@ interface ParsedMetricClaim {
   readonly value: number
   readonly unit: string
   readonly raw: string
+  readonly external: boolean
 }
 
 function parseSeatMetricClaims(snap: SleepSeatMemorySnapshot): readonly ParsedMetricClaim[] {
@@ -344,7 +348,16 @@ function parseSeatMetricClaims(snap: SleepSeatMemorySnapshot): readonly ParsedMe
     const quals = [...new Set([...clean.matchAll(QUALIFIER_RE)].map(q => q[0].toUpperCase()))].sort().join('|')
     const baseSubject = rawSubject.replace(QUALIFIER_RE, '').replace(/[\s\-_·，,。()（）]+/gu, '').toLowerCase()
     if (baseSubject.length < 2) continue
-    out.push({ seatId: snap.seatId, displayName: snap.displayName, subject: baseSubject, qualifiers: quals, value, unit, raw: clean })
+    out.push({
+      seatId: snap.seatId,
+      displayName: snap.displayName,
+      subject: baseSubject,
+      qualifiers: quals,
+      value,
+      unit,
+      raw: clean,
+      external: snap.preset === 'cabinet-external',
+    })
   }
   return out
 }
@@ -392,7 +405,8 @@ export function detectCrossSeatAlignmentIssues(
       targetScope: 'shared',
       title,
       summary: `${distinct.map(c => `${c.displayName}=${String(c.value)}${c.unit}`).join(' vs ')}，建议在共享记忆统一口径`,
-      untrustedContext: false,
+      // A claim contributed by a `cabinet-external` seat stays untrusted even after alignment.
+      untrustedContext: distinct.some(c => c.external),
       evidence,
       targetFile: 'shared/MEMORY.md',
       lineText: `${firstClaim.raw}（已对齐）`,

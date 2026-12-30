@@ -266,15 +266,38 @@ export class BrainConsolidator {
           sessionId: sid,
         })
         if (applied.appliedCount > 0 && applied.nextMemory !== freshMemory) {
-          const written = await writeBoundedBrainFile(this.host.dataDir, memoryRel, applied.nextMemory)
-          if (written.kind !== 'ok') {
-            throw new CabinetDomainError(
-              'CONFLICT',
-              409,
-              `refusing background consolidation write to ${memoryRel}: ${describeFailure(written) ?? written.kind}`,
-            )
+          const facade = this.ctx.get('cabinetMemoryWrites')
+          if (facade !== undefined) {
+            // Background consolidation goes through the write facade so it gets a pre-edit snapshot
+            // and a line-level Undo record instead of an untracked whole-file write.
+            const tracked = await facade.applyOperation({
+              canonicalKey: memoryRel,
+              sourceKind: 'manual_edit',
+              operation: 'append',
+              precomputedNextText: applied.nextMemory,
+              summary: `${memoryRel}: consolidated ${applied.appliedCount} item(s)`,
+              lockHeld: true,
+            })
+            if (!tracked.ok) {
+              throw new CabinetDomainError(
+                'CONFLICT',
+                tracked.status === 422 ? 422 : 409,
+                `refusing background consolidation write to ${memoryRel}: ${tracked.error}`,
+              )
+            }
+          } else {
+            const written = await writeBoundedBrainFile(this.host.dataDir, memoryRel, applied.nextMemory)
+            if (written.kind !== 'ok') {
+              throw new CabinetDomainError(
+                'CONFLICT',
+                409,
+                `refusing background consolidation write to ${memoryRel}: ${describeFailure(written) ?? written.kind}`,
+              )
+            }
           }
-          this.host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`, { seatId: seat.id })
+          if (facade === undefined) {
+            this.host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`, { seatId: seat.id })
+          }
         }
         if (applied.newConflicts.length > 0) {
           const loaded = loadConflicts(this.host.dataDir)

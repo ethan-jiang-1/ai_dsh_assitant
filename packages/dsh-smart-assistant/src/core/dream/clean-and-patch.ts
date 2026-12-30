@@ -353,7 +353,7 @@ function resolveHunkStart(
   hunk: MemoryLinePatchHunk,
   cursor: number,
   expectedPos: number,
-): number | undefined {
+): number | 'noop' | undefined {
   const matchesPrev = (pos: number): boolean =>
     hunk.prevLine === undefined || (pos > 0 && lines[pos - 1] === hunk.prevLine)
   const matchesNext = (pos: number, insertedLen = 0): boolean =>
@@ -389,24 +389,38 @@ function resolveHunkStart(
     return pickBest(true) ?? pickBest(false)
   }
   const clampedExpected = Math.min(Math.max(expectedPos, cursor), lines.length)
-  if (matchesPrev(clampedExpected) && matchesNext(clampedExpected)) return clampedExpected
-  if (hunk.prevLine !== undefined && hunk.nextLine !== undefined) {
-    let bestPos: number | undefined
-    let bestDist = Number.POSITIVE_INFINITY
-    for (let pos = cursor; pos <= lines.length; pos += 1) {
-      if (matchesPrev(pos) && matchesNext(pos)) {
-        const dist = Math.abs(pos - expectedPos)
-        if (dist < bestDist) {
-          bestDist = dist
-          bestPos = pos
-        }
-      }
-    }
-    if (bestPos !== undefined) return bestPos
+  const removedLen = hunk.removedLines.length
+  // Already-restored detection: the deleted lines are back inside matching anchors. Re-applying the
+  // inverse patch would duplicate them, so report a clean no-op instead.
+  const matchesRestoredAt = (pos: number): boolean =>
+    removedLen > 0
+    && linesMatchSlice(lines, pos, hunk.removedLines, true)
+    && matchesPrev(pos)
+    && matchesNext(pos, removedLen)
+  if (matchesRestoredAt(clampedExpected)) return 'noop'
+  for (let pos = cursor; pos <= lines.length - removedLen; pos += 1) {
+    if (matchesRestoredAt(pos)) return 'noop'
   }
-  if (hunk.prevLine !== undefined && matchesPrev(clampedExpected)) return clampedExpected
-  if (hunk.nextLine !== undefined && matchesNext(clampedExpected)) return clampedExpected
-  return clampedExpected
+  // BUG: for a pure-deletion hunk (no inserted lines) the clamped position can be a duplicate
+  // anchor pair created elsewhere; always require the unique-anchor search below before inserting.
+  if (hunk.insertedLines.length > 0 && matchesPrev(clampedExpected) && matchesNext(clampedExpected)) return clampedExpected
+
+  // Pure deletions carry only anchor context. Search for a UNIQUE anchor placement; a lost or
+  // ambiguous anchor must escalate to needs_attention instead of blindly inserting at the clamped
+  // expected index (BUG: BOF/EOF deletions after a top-of-file edit landed inside unrelated prose).
+  const prevDefined = hunk.prevLine !== undefined
+  const nextDefined = hunk.nextLine !== undefined
+  if (!prevDefined && !nextDefined) {
+    return lines.length === clampedExpected ? clampedExpected : undefined
+  }
+  const candidates: number[] = []
+  for (let pos = cursor; pos <= lines.length; pos += 1) {
+    if (prevDefined && !matchesPrev(pos)) continue
+    if (nextDefined && !matchesNext(pos)) continue
+    candidates.push(pos)
+  }
+  if (candidates.length === 1) return candidates[0]
+  return undefined
 }
 
 /** Inverse line-patch application outcome. */
@@ -448,6 +462,13 @@ export function applyInverseLinePatch(
     for (const hunk of sortedHunks) {
       const expectedPos = hunk.afterStart + delta
       const resolvedStart = resolveHunkStart(lines, hunk, cursor, expectedPos)
+      if (resolvedStart === 'noop') {
+        return {
+          ok: false,
+          reason: 'noop',
+          error: 'The deleted memory line(s) are already restored; nothing to undo.',
+        }
+      }
       if (resolvedStart === undefined) {
         const missing = hunk.insertedLines[0] ?? ''
         return {

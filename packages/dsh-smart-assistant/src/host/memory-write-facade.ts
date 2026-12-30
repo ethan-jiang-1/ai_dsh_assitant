@@ -390,6 +390,22 @@ export class MemoryWriteFacade {
       }
     }
 
+    // 2b. Finish linked ledger state for records that reached `committed` right before a crash but
+    // never updated their proposal/conflict (symmetric with the intent branch above; idempotent).
+    for (const rec of listMemoryApplies(dataDir)) {
+      if (rec.status !== 'committed') continue
+      if (rec.proposalId === undefined && rec.conflictId === undefined) continue
+      if (this.finalizeLinkedRecordsOnRecoveredCommit(rec)) {
+        appendDreamJournal(dataDir, {
+          timestamp: nowIso,
+          kind: 'apply_recovered_linked_records',
+          opId: rec.opId,
+          targetFile: rec.targetFile,
+          detail: `Boot recovery finalized pending linked proposal/conflict for committed apply ${rec.opId}.`,
+        })
+      }
+    }
+
     // 3. Mark any running DREAM runs from a prior process as interrupted (preserving staging checkpoints).
     for (const run of listDreamRuns(dataDir)) {
       if (run.status !== 'running') continue
@@ -464,8 +480,9 @@ export class MemoryWriteFacade {
 
   }
 
-  private finalizeLinkedRecordsOnRecoveredCommit(rec: MemoryApplyRecord): void {
+  private finalizeLinkedRecordsOnRecoveredCommit(rec: MemoryApplyRecord): boolean {
     const dataDir = this.host.dataDir
+    let changed = false
     if (rec.proposalId !== undefined) {
       const loadedProps = loadMemoryProposals(dataDir)
       if (loadedProps.kind === 'ok' && loadedProps.value.some(p => p.id === rec.proposalId && p.status === 'pending')) {
@@ -473,6 +490,7 @@ export class MemoryWriteFacade {
           ? { ...p, status: 'applied' as const }
           : p))
         saveMemoryProposals(dataDir, nextProps)
+        changed = true
       }
     }
     if (rec.conflictId !== undefined) {
@@ -481,9 +499,11 @@ export class MemoryWriteFacade {
         const target = loadedConflicts.value.find(c => c.id === rec.conflictId)
         if (target?.status === 'pending') {
           saveConflicts(dataDir, resolveConflict(loadedConflicts.value, rec.conflictId, 'accept_proposed'))
+          changed = true
         }
       }
     }
+    return changed
   }
 
   private async applyOperationLocked(input: ApplyMemoryWriteInput): Promise<ApplyMemoryWriteResult> {

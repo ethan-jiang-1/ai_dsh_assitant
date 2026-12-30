@@ -148,6 +148,25 @@ export class DreamCoordinator {
     }, 'cabinet-dream.lifecycle')
   }
 
+
+  /** Load the DREAM state, turning corrupt/escaped/unreadable ledgers into a fail-closed result. */
+  private loadDreamStateGuarded(nowIso: string): {
+    readonly ok: true
+    readonly state: DreamStateIndex
+  } | {
+    readonly ok: false
+    readonly errorCode: 'INDEX_CORRUPT'
+    readonly error: string
+  } {
+    const stateRes = loadDreamState(this.host.dataDir)
+    if (stateRes.kind === 'corrupt' || stateRes.kind === 'escaped' || stateRes.kind === 'unreadable') {
+      const reason = describeFailure(stateRes) ?? stateRes.kind
+      this.facade.markIndexCorrupt(reason)
+      return { ok: false, errorCode: 'INDEX_CORRUPT', error: reason }
+    }
+    return { ok: true, state: stateRes.kind === 'ok' ? stateRes.value : makeDefaultState(nowIso) }
+  }
+
   /** Dispose timers and abort any in-flight DREAM LLM call on HMR unload. */
   dispose(): void {
     if (this.disposed) return
@@ -174,7 +193,8 @@ export class DreamCoordinator {
   maybeScheduleDream(trigger: DreamTriggerKind): void {
     if (this.disposed) return
     if (this.idleTimer !== undefined) clearTimeout(this.idleTimer)
-    const delay = trigger === 'startup' ? 0 : this.idleDebounceMs
+    // A manual request is explicit principal intent: skip the 60s idle debounce entirely.
+    const delay = trigger === 'startup' || trigger === 'manual' ? 0 : this.idleDebounceMs
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined
       if (this.disposed) return
@@ -245,8 +265,9 @@ export class DreamCoordinator {
     const resumable = this.findResumableStagedRun()
     if (resumable !== undefined) {
       const nowIso = new Date().toISOString()
-      const stateRes = loadDreamState(this.host.dataDir)
-      const prevState = stateRes.kind === 'ok' ? stateRes.value : makeDefaultState(nowIso)
+      const stateGuard = this.loadDreamStateGuarded(nowIso)
+      if (!stateGuard.ok) return stateGuard
+      const prevState = stateGuard.state
       const nextGen = Math.max(prevState.generation, resumable.run.lease.generation) + 1
       const resumedRun: DreamRunRecord = {
         ...resumable.run,
@@ -275,7 +296,7 @@ export class DreamCoordinator {
         detail: 'Resumed interrupted DREAM run directly from staging plan (skipped model call).',
       })
       const runPromise = this.launchRun(resumedRun, async () => {
-        await this.publishStagingPlan(resumedRun, resumable.plan)
+        await this.publishStagingPlan(resumedRun, resumable.plan, undefined, this.gatherReadOnlyInputs())
         return loadDreamRun(this.host.dataDir, resumedRun.runId).kind === 'ok'
           ? (loadDreamRun(this.host.dataDir, resumedRun.runId) as { readonly kind: 'ok'; readonly value: DreamRunRecord }).value
           : resumedRun
@@ -285,13 +306,9 @@ export class DreamCoordinator {
 
     // 2. Read-only gather & due evaluation (including pendingRequest from earlier enqueue crash).
     const nowIso = new Date().toISOString()
-    const stateRes = loadDreamState(this.host.dataDir)
-    if (stateRes.kind === 'corrupt' || stateRes.kind === 'escaped' || stateRes.kind === 'unreadable') {
-      const reason = describeFailure(stateRes) ?? stateRes.kind
-      this.facade.markIndexCorrupt(reason)
-      return { ok: false, errorCode: 'INDEX_CORRUPT', error: reason }
-    }
-    const state = stateRes.kind === 'ok' ? stateRes.value : makeDefaultState(nowIso)
+    const stateGuard = this.loadDreamStateGuarded(nowIso)
+    if (!stateGuard.ok) return stateGuard
+    const state = stateGuard.state
     const pendingRequest = state.pendingRequest
     const pendingManual = pendingRequest?.trigger === 'manual'
     const effectiveForce = opts?.force === true || pendingRequest?.force === true
@@ -422,17 +439,23 @@ export class DreamCoordinator {
       }
 
       const mpRes = loadMemoryProposals(this.host.dataDir)
+      if (mpRes.kind !== 'ok' && mpRes.kind !== 'absent') {
+        throw new Error(`memory-proposals.json is ${mpRes.kind}; refusing to dismiss DREAM run proposals`)
+      }
       // Read both ledgers before either write: a corrupt growth ledger must not become a
       // post-commit exception after the memory proposals were already dismissed.
       const gpLoaded = loadGrowthProposals(this.host.dataDir)
+      if (gpLoaded.kind !== 'ok' && gpLoaded.kind !== 'absent') {
+        throw new Error(`growth-proposals.json is ${gpLoaded.kind}; refusing to dismiss DREAM run proposals`)
+      }
+      const mpList = readValueOrAbsent(mpRes, [])
       const gpList = readValueOrAbsent(gpLoaded, [])
-      if (mpRes.kind === 'ok' && mpRes.value.some(p => p.dreamRunId === runId && p.status === 'pending')) {
-        const nextMp = mpRes.value.map((p) => {
+      const suppressedKeys: string[] = []
+      if (mpList.some(p => p.dreamRunId === runId && p.status === 'pending')) {
+        const nextMp = mpList.map((p) => {
           if (p.dreamRunId === runId && p.status === 'pending') {
             dismissedCount += 1
-            if (p.opKey !== undefined) {
-              addDreamSuppression(this.host.dataDir, p.opKey, 'dismissed', nowIso)
-            }
+            if (p.opKey !== undefined) suppressedKeys.push(p.opKey)
             return { ...p, status: 'dismissed' as const }
           }
           return p
@@ -440,18 +463,21 @@ export class DreamCoordinator {
         saveMemoryProposals(this.host.dataDir, nextMp)
       }
 
-      if (gpLoaded.kind === 'ok' && gpList.some(g => g.dreamRunId === runId && g.status === 'pending')) {
+      if (gpList.some(g => g.dreamRunId === runId && g.status === 'pending')) {
         const nextGp = gpList.map((g) => {
           if (g.dreamRunId === runId && g.status === 'pending') {
             dismissedCount += 1
-            if (g.opKey !== undefined) {
-              addDreamSuppression(this.host.dataDir, g.opKey, 'dismissed', nowIso)
-            }
+            if (g.opKey !== undefined) suppressedKeys.push(g.opKey)
             return { ...g, status: 'dismissed' as const, resolvedAt: nowIso }
           }
           return g
         })
         saveGrowthProposals(this.host.dataDir, nextGp)
+      }
+      // Proposals are persisted first; only then record 90-day suppressions (fail-closed precheck
+      // above means a corrupt suppression ledger can never leave proposals half-dismissed).
+      for (const opKey of suppressedKeys) {
+        addDreamSuppression(this.host.dataDir, opKey, 'dismissed', nowIso)
       }
 
       appendDreamJournal(this.host.dataDir, {
@@ -571,23 +597,35 @@ export class DreamCoordinator {
     this.activeController = controller
     this.activeRunId = run.runId
 
-    const promise = work()
-      .catch((err: unknown) => {
+    const settled = work()
+      .catch(async (err: unknown) => {
         if (err instanceof DreamAbortError && (err.code === 'ABORTED' || err.code === 'LEASE_LOST')) {
-          this.markRunErrorSafe(run.runId, 'interrupted', err.code, err.message)
+          await this.host.writeQueue.run('brain:all', () => {
+            this.markRunErrorSafe(run.runId, 'interrupted', err.code, err.message)
+          })
           return undefined
         }
         const message = err instanceof Error ? err.message : String(err)
         this.log.warn(`DREAM run ${run.runId} threw unexpectedly: ${message}`)
-        this.markRunErrorSafe(run.runId, 'failed', 'INTERNAL_ERROR', message)
+        await this.host.writeQueue.run('brain:all', () => {
+          this.markRunErrorSafe(run.runId, 'failed', 'INTERNAL_ERROR', message)
+        })
         return undefined
       })
-      .finally(() => {
+    const promise: Promise<DreamRunRecord | undefined> = settled.then(async (value) => {
+      try {
+        // Read `pendingRequest` inside `brain:all` so a coalesced request saved during the run is
+        // never missed by an unlocked read racing ahead of its write.
+        await this.host.writeQueue.run('brain:all', () => {
+          this.scheduleFollowUpIfPending()
+        })
+      } finally {
         if (this.activeController === controller) this.activeController = undefined
         if (this.activeRunId === run.runId) this.activeRunId = undefined
         if (this.activeRunPromise === promise) this.activeRunPromise = undefined
-        this.scheduleFollowUpIfPending()
-      })
+      }
+      return value
+    })
 
     this.activeRunPromise = promise
     this.host.trackDiskWrite(promise.then(() => undefined))
@@ -764,13 +802,14 @@ export class DreamCoordinator {
       await this.onStageCheckpoint('publish', run)
     }
 
-    return this.publishStagingPlan(run, plan, modelError?.message)
+    return this.publishStagingPlan(run, plan, modelError?.message, gathered)
   }
 
   private async publishStagingPlan(
     run: DreamRunRecord,
     plan: DreamStagingPlan,
     degradedReason?: string,
+    gathered?: GatheredDreamInputs,
   ): Promise<DreamRunRecord> {
     const runId = run.runId
     this.assertLeaseAndActive(runId)
@@ -788,11 +827,22 @@ export class DreamCoordinator {
       const suppressions = readValueOrAbsent(suppRes, [])
       const suppressedKeys = new Set(suppressions.map(s => s.opKey))
 
-      // 1. Supersede prior untouched `optional` proposals (never touch `decision` or active `applied`!).
+      // Precheck EVERY target ledger before the first write: a corrupt growth-proposals.json must
+      // fail closed instead of silently dropping growth proposals and reporting success.
       const mpLoaded = loadMemoryProposals(dataDir)
       if (mpLoaded.kind !== 'ok' && mpLoaded.kind !== 'absent') {
         throw new Error(`memory-proposals.json is ${mpLoaded.kind}; refusing to overwrite during DREAM publish`)
       }
+      const gpLoaded = loadGrowthProposals(dataDir)
+      if (gpLoaded.kind !== 'ok' && gpLoaded.kind !== 'absent') {
+        throw new Error(`growth-proposals.json is ${gpLoaded.kind}; refusing to overwrite during DREAM publish`)
+      }
+      const cflLoaded = loadConflicts(dataDir)
+      if (cflLoaded.kind !== 'ok' && cflLoaded.kind !== 'absent') {
+        throw new Error(`conflicts.json is ${cflLoaded.kind}; refusing to overwrite during DREAM publish`)
+      }
+
+      // 1. Supersede prior untouched `optional` proposals (never touch `decision` or active `applied`!).
       const existingMp = readValueOrAbsent(mpLoaded, [])
       const nextMp = [...supersedePriorOptionalMemoryProposals(existingMp, runId)]
       const existingMpOpKeys = new Set(
@@ -833,10 +883,9 @@ export class DreamCoordinator {
       saveMemoryProposals(dataDir, nextMp)
 
       // 2. Publish optional growth proposals (idempotent by opKey + runId, keeping prior `decision` intact).
-      const gpLoaded = loadGrowthProposals(dataDir)
       const publishedGrowthIds: string[] = []
-      if (gpLoaded.kind === 'ok') {
-        const existingGp = gpLoaded.value
+      {
+        const existingGp = readValueOrAbsent(gpLoaded, [])
         const nextGp = [...supersedePriorOptionalGrowthProposals(existingGp, runId)]
         const existingGpOpKeys = new Set(
           nextGp.flatMap(g => ((g.status === 'pending' || g.status === 'applied') && g.opKey !== undefined ? [g.opKey] : [])),
@@ -870,10 +919,6 @@ export class DreamCoordinator {
       // 3. Enqueue detected contradictions into `conflicts.json` (`enqueueConflict` is idempotent).
       const publishedConflictIds: string[] = []
       if (plan.conflicts.length > 0) {
-        const cflLoaded = loadConflicts(dataDir)
-        if (cflLoaded.kind !== 'ok' && cflLoaded.kind !== 'absent') {
-          throw new Error(`conflicts.json is ${cflLoaded.kind}; refusing to overwrite during DREAM publish`)
-        }
         let queue = readValueOrAbsent(cflLoaded, [])
         const beforeIds = new Set(queue.map(c => c.id))
         for (const c of plan.conflicts) {
@@ -888,11 +933,13 @@ export class DreamCoordinator {
       // 4. Execute narrow lossless deterministic auto-clean via MemoryWriteFacade (reversible via applies/).
       const existingApplies = this.facade.listAllApplies()
       let autoCleanedCount = 0
+      const cleanedNextText = new Map<string, string>()
       for (const clean of plan.autoCleans) {
         if (suppressedKeys.has(clean.opKey)) continue
         const alreadyAppliedInRun = existingApplies.some(a => a.dreamRunId === runId && a.opKey === clean.opKey)
         if (alreadyAppliedInRun) {
           autoCleanedCount += 1
+          cleanedNextText.set(clean.targetFile, clean.nextText)
           continue
         }
         const boundary = openBrainBoundary(this.host, false)
@@ -916,11 +963,10 @@ export class DreamCoordinator {
         })
         if (applied.ok && applied.changed) {
           autoCleanedCount += 1
+          cleanedNextText.set(clean.targetFile, clean.nextText)
         }
       }
 
-      // 5. Finalize staging cleanup, run record, and state index atomically.
-      deleteDreamStaging(dataDir, runId)
       const totalProduced = autoCleanedCount + publishedMemoryIds.length + publishedGrowthIds.length + publishedConflictIds.length
       const result: DreamRunResult = {
         degraded: plan.degraded,
@@ -940,11 +986,23 @@ export class DreamCoordinator {
         updatedAt: nowIso,
         result,
       }
+      // 5. Strict commit order: lease fence → run record → state index → delete staging LAST so a
+      // crash before the state index lands can still resume from the immutable staging plan.
       saveDreamRun(dataDir, doneRun)
 
-      const postFingerprint = autoCleanedCount > 0
-        ? this.gatherReadOnlyInputs().sourceFingerprint
-        : plan.sourceFingerprint
+      // Only replace the text of files this run actually auto-cleaned; every other input stays at
+      // its gather-time value so concurrent manual edits are never silently absorbed into the
+      // watermark.
+      const postFingerprint = cleanedNextText.size > 0 && gathered !== undefined
+        ? computeDreamSourceFingerprint({
+          userMd: cleanedNextText.get('USER.md') ?? gathered.userMd,
+          sharedMd: cleanedNextText.get('shared/MEMORY.md') ?? gathered.sharedMd,
+          primarySeatMemoryMd: gathered.primarySeatMemoryMd,
+          memoryProposals: gathered.cleanProposals,
+          skills: gathered.skills,
+          telemetry: gathered.telemetry,
+        })
+        : (cleanedNextText.size > 0 ? this.gatherReadOnlyInputs().sourceFingerprint : plan.sourceFingerprint)
       const stateRes = loadDreamState(dataDir)
       if (stateRes.kind !== 'corrupt' && stateRes.kind !== 'escaped' && stateRes.kind !== 'unreadable') {
         const prev = stateRes.kind === 'ok' ? stateRes.value : makeDefaultState(nowIso)
@@ -963,6 +1021,7 @@ export class DreamCoordinator {
         })
       }
 
+      deleteDreamStaging(dataDir, runId)
       appendDreamJournal(dataDir, {
         timestamp: nowIso,
         kind: 'run_completed',
@@ -1072,13 +1131,16 @@ export class DreamCoordinator {
     const existingGrowthProposals = readValueOrAbsent(growthProposalsLoaded, [])
     const growthSvc = this.ctx.get('cabinetGrowth')
     const allSkills = growthSvc?.listCabinetSkills() ?? []
+    const sealedSeatIds = new Set(manifest.seats.filter(seat => seat.preset === 'cabinet-sealed').map(seat => seat.id))
     // BUG-681: `listCabinetSkills` is the management-panel listing (all seats). DREAM's read-only
     // input must not sweep cabinet-sealed / non-primary private SKILL.md bodies into its prompt.
     const skills = allSkills.filter((skill) => {
+      // Any scope: a skill restricted to cabinet-sealed tiers/seats is never a DREAM input.
+      if ((skill.tiers ?? []).includes('cabinet-sealed')) return false
+      if (skill.seats !== undefined && skill.seats.length > 0 && skill.seats.every(id => sealedSeatIds.has(id))) return false
       if (skill.scope !== 'seat') return true
       if (primary === undefined || skill.ownerSeatId !== primary.id) return false
-      if ((skill.tiers ?? []).includes('cabinet-sealed')) return false
-      if (Array.isArray(skill.seats) && skill.seats.length > 0 && !skill.seats.includes(primary.id)) return false
+      if (skill.seats !== undefined && skill.seats.length > 0 && !skill.seats.includes(primary.id)) return false
       return this.host.getSeatById(primary.id)?.preset !== 'cabinet-sealed'
     })
     const telemetry = loadGrowthTelemetry(dataDir)
@@ -1167,12 +1229,14 @@ export class DreamCoordinator {
     return fallbackIso
   }
 
-  private finishRunFailed(runId: string, code: DreamErrorCode, message: string): DreamRunRecord {
-    this.assertLeaseAndActive(runId)
-    this.markRunErrorSafe(runId, 'failed', code, message)
-    const loaded = loadDreamRun(this.host.dataDir, runId)
-    if (loaded.kind === 'ok') return loaded.value
-    throw new DreamAbortError(code, message)
+  private async finishRunFailed(runId: string, code: DreamErrorCode, message: string): Promise<DreamRunRecord> {
+    return this.facade.runLocked(() => {
+      this.assertLeaseAndActive(runId)
+      this.markRunErrorSafe(runId, 'failed', code, message)
+      const loaded = loadDreamRun(this.host.dataDir, runId)
+      if (loaded.kind === 'ok') return loaded.value
+      throw new DreamAbortError(code, message)
+    })
   }
 
   private markRunErrorSafe(
@@ -1192,6 +1256,9 @@ export class DreamCoordinator {
         error: { code, message },
       })
     }
+    // A failed/cancelled/lost-lease run is terminal: drop any staging checkpoint so a later boot
+    // cannot resume a run whose lease was already abandoned.
+    deleteDreamStaging(this.host.dataDir, runId)
     const stateRes = loadDreamState(this.host.dataDir)
     if (stateRes.kind === 'ok' && stateRes.value.activeRunId === runId) {
       const { activeRunId: _drop, ...rest } = stateRes.value

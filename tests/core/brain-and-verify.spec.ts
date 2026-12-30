@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  applyConflictClaim,
   applyMemoryBullet,
   SafeBoundaryFs,
   asRelativePath,
@@ -326,7 +327,8 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
       expect(queue[0]?.status).toBe('accept_proposed')
     }
 
-    // BUG-194: consolidation delete removes ONLY the exact addressed line, never substring siblings
+    // B3-P1-3: consolidation delete is frozen as a `[delete]` conflict, never silently applied —
+    // and the frozen claim addresses ONLY the exact bullet, never a substring sibling.
     const deleteRes = parseAndApplyConsolidation({
       rawOutput: JSON.stringify({
         operations: [{ op: 'delete', targetText: '喜欢美式咖啡', importance: 3 }],
@@ -336,10 +338,13 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
       targetFile: 'advisors/a/MEMORY.md',
       sessionId: 's-del',
     })
-    expect(deleteRes.appliedCount).toBe(1)
-    expect(deleteRes.nextMemory).not.toContain('\n- 喜欢美式咖啡\n')
+    expect(deleteRes.appliedCount).toBe(0)
+    expect(deleteRes.nextMemory.startsWith('- 喜欢美式咖啡\n')).toBe(true)
     expect(deleteRes.nextMemory).toContain('- 团队讨论提到喜欢美式咖啡与手冲，但仅限工作日下午')
     expect(deleteRes.nextMemory).toContain('- 偏好周报不超过一页')
+    expect(deleteRes.newConflicts).toHaveLength(1)
+    expect(deleteRes.newConflicts[0]?.existingClaim).toBe('喜欢美式咖啡')
+    expect(deleteRes.newConflicts[0]?.proposedClaim).toBe('[delete] 喜欢美式咖啡')
   })
 
   it('builds frozen Hot Memory prompt snapshot cleanly and verifies B15 citation locators, freshness & read_document', () => {
@@ -990,8 +995,22 @@ describe('consolidation and commitments ledger', () => {
     }
 
     const del = apply(JSON.stringify({ operations: [{ op: 'delete', targetText: '- **备注**：平台相关的旧理由', importance: 3 }] }), current)
-    expect(del.nextMemory).toContain('其他：与平台无关')
-    expect(del.nextMemory).not.toContain('平台相关的旧理由')
+    // B3-P1-3: deletes are now frozen conflicts (never auto-applied); accepting the `[delete]`
+    // conflict removes only the addressed line.
+    expect(del.nextMemory).toBe(current)
+    expect(del.newConflicts).toHaveLength(1)
+    expect(del.newConflicts[0]?.proposedClaim).toBe('[delete] **备注**：平台相关的旧理由')
+    const accepted = applyConflictClaim({
+      currentText: current,
+      existingClaim: del.newConflicts[0]!.existingClaim,
+      proposedClaim: del.newConflicts[0]!.proposedClaim,
+      fileLabel: 'USER.md',
+    })
+    expect(accepted.ok).toBe(true)
+    if (accepted.ok) {
+      expect(accepted.nextText).toContain('其他：与平台无关')
+      expect(accepted.nextText).not.toContain('平台相关的旧理由')
+    }
   })
 
   it('round-trips a commitment body containing comment markers without corrupting the ledger', () => {
@@ -1230,5 +1249,41 @@ describe('consolidation and commitments ledger', () => {
     const corruptSnap = buildFrozenPromptSnapshot({ dataDir: corruptDir, deskDir: join(corruptDir, 'desk'), seat: baseSeat, maxChars: 14_000 })
     expect(corruptSnap).toContain('shared/matters.json unreadable (corrupt)')
     expect(corruptSnap).not.toContain('- Active Matters (')
+  })
+})
+
+describe('Wave 3 F3=A: frozen snapshot 18k memory budget', () => {
+  it('pre-reserves full USER.md (2,500) and shared/MEMORY.md (3,000) caps before SOUL/seat memory', () => {
+    const dir = makeTemp()
+    mkdirSync(join(dir, 'advisors', 's1'), { recursive: true })
+    mkdirSync(join(dir, 'shared'), { recursive: true })
+    const userBody = `${'U'.repeat(2_300 - 14)}USER_TAIL_MARK`
+    const sharedBody = `${'H'.repeat(2_800 - 15)}SHARED_TAIL_MARK`
+    writeFileSync(join(dir, 'advisors', 's1', 'SOUL.md'), 'S'.repeat(3_500), 'utf8')
+    writeFileSync(join(dir, 'advisors', 's1', 'MEMORY.md'), 'M'.repeat(3_000), 'utf8')
+    writeFileSync(join(dir, 'USER.md'), userBody, 'utf8')
+    writeFileSync(join(dir, 'shared', 'MEMORY.md'), sharedBody, 'utf8')
+    const snap = buildFrozenPromptSnapshot({
+      dataDir: dir,
+      deskDir: join(dir, 'desk'),
+      seat: {
+        id: 's1',
+        displayName: 'Advisor',
+        roleSummary: 'Duty',
+        preset: 'cabinet-general',
+        clearance: 'confidential',
+        canDispatch: false,
+        canConsult: [],
+        authorizedDirs: [],
+        skills: [],
+        badge: 'A',
+        color: '#000',
+      },
+    })
+    expect(snap.length).toBeLessThanOrEqual(18_000)
+    expect(snap).toContain('USER_TAIL_MARK')
+    expect(snap).toContain('SHARED_TAIL_MARK')
+    expect(snap).toContain('S'.repeat(100))
+    expect(snap).toContain('M'.repeat(100))
   })
 })

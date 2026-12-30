@@ -170,13 +170,13 @@
     },
     {
       "name": "propose_skill",
-      "description": "Propose a reusable self-contained advisor playbook (`SKILL.md`) or patch an existing skill with a Known Failure Mode guard. Always creates a human-reviewed pending proposal card (never silently writes instructions). Put both WHAT the skill does and WHEN to trigger it inside `description` (<= 500 chars) because DSH publishes only name + description to the model.",
+      "description": "Propose a reusable self-contained advisor playbook (`SKILL.md`) or patch an existing skill with a Known Failure Mode guard. Always creates a human-reviewed pending proposal card (never silently writes instructions). Put both WHAT the skill does and WHEN to trigger it inside `description` (<= 300 chars) because DSH publishes only name + description to the model.",
       "parameters": {
         "type": "object",
         "properties": {
           "title": {
             "type": "string",
-            "description": "Human-readable skill title stored in metadata.title."
+            "description": "Human-readable skill title stored in metadata.title (<= 80 chars)."
           },
           "slug": {
             "type": "string",
@@ -184,11 +184,11 @@
           },
           "description": {
             "type": "string",
-            "description": "Concise trigger + purpose statement (<= 500 chars) — must state WHEN to load this skill."
+            "description": "Concise trigger + purpose statement (<= 300 chars) — must state WHEN to load this skill."
           },
           "body": {
             "type": "string",
-            "description": "Self-contained step-by-step instructions (<= 120 lines)."
+            "description": "Self-contained step-by-step instructions (<= 120 lines and <= 8000 chars)."
           },
           "mode": {
             "type": "string",
@@ -196,7 +196,7 @@
           },
           "failureMode": {
             "type": "string",
-            "description": "Single concise failure-mode guard bullet when mode=\"patch\"."
+            "description": "Single concise failure-mode guard bullet when mode=\"patch\" (<= 600 chars)."
           },
           "scope": {
             "type": "string",
