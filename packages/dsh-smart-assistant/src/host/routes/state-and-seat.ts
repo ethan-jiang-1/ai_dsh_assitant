@@ -8,7 +8,7 @@
  * @module dsh-smart-assistant/host/routes/state-and-seat
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { RevisionConflictError, validateDeskDir } from '../../core/roster/index.ts'
+import { validateDeskDir } from '../../core/roster/index.ts'
 import type {
   DeskRelocateSuccessResponse,
   DeskValidateResponse,
@@ -18,7 +18,7 @@ import type {
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { checkOptionalFields } from './request-schema.ts'
-import { errorMessage, readJsonBody, routeErr, routeErrorResponse, typedJsonRes } from './shared.ts'
+import { errorMessage, isRevisionConflictError, readJsonBody, routeErr, routeErrorResponse, typedJsonRes } from './shared.ts'
 
 export async function handlePostSeat(
   _ctx: Context,
@@ -127,7 +127,7 @@ export async function handlePostSeat(
 
     return routeErr(`Unsupported seat action: ${String(action)}`, 400)
   } catch (error) {
-    if (error instanceof RevisionConflictError) {
+    if (isRevisionConflictError(error)) {
       return routeErr(error.message, 409, 'revision_conflict')
     }
     const msg = errorMessage(error)

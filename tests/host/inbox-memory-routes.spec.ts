@@ -1,8 +1,7 @@
 /**
- * Round-4 R7 inbox / memory-route regressions (BUG-830, BUG-831, BUG-832, BUG-833) on the fast
- * cabinet harness (real AgentLoop / ToolRuntime / WorkspaceRegistry / ScheduleService / memory
- * facade; `sessionController` and `sessionQuery` are typed contract stubs). The real-controller
- * seam is `cabinet-real-controller-seams.spec.ts`, not this fast host-logic layer.
+ * Round-4 R7 inbox / memory-route regressions (BUG-830, BUG-831, BUG-832, BUG-833) on the real
+ * Web-plane stack (real SessionController / SQLite sessionQuery / WorkspaceRegistry / ScheduleService
+ * / memory facade).
  *
  * BUG-830: two concurrent `POST /api/cabinet.inbox {action:'dispatch'}` requests for the same
  *          arrival both pass the pre-await `status === 'new'` check and dispatch twice.
@@ -26,48 +25,45 @@ import {
   saveMemoryProposals,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 import { postInbox, postMemoryItem, postMemoryProposal } from './helpers/route-test-calls.ts'
+import { bootRealWebStack, disposeRealWebStacks } from './helpers/real-web-stack.ts'
 
-const harnesses: RealCabinetHarness[] = []
-afterEach(async () => {
-  await Promise.all(harnesses.splice(0).map(h => h.dispose()))
-})
+afterEach(disposeRealWebStacks)
 
-async function setup(): Promise<RealCabinetHarness> {
-  const h = await createRealCabinetHarness({ reconcileRoster: true })
-  harnesses.push(h)
+async function setup() {
+  const h = await bootRealWebStack('inbox-memory-routes')
+  await h.roster.reconcileSeats()
   return h
 }
 
-function writeInboxFile(h: RealCabinetHarness, name: string): void {
+function writeInboxFile(h: Awaited<ReturnType<typeof bootRealWebStack>>, name: string): void {
   mkdirSync(join(h.deskDir, 'inbox'), { recursive: true })
   writeFileSync(join(h.deskDir, 'inbox', name), 'hello race\n', 'utf8')
 }
 
-function readDataFile(h: RealCabinetHarness, relPath: string): string {
+function readDataFile(h: Awaited<ReturnType<typeof bootRealWebStack>>, relPath: string): string {
   return readFileSync(join(h.dataDir, relPath), 'utf8')
 }
 
 describe('Round-4 R7: inbox dispatch concurrency', () => {
   it('concurrent inbox dispatch runs the inbox routine exactly once', async () => {
     const h = await setup()
-    const inboxRoutine = h.roster!.getRoutines().find(r => r.trigger === 'desk-inbox')
+    const inboxRoutine = h.roster.getRoutines().find(r => r.trigger === 'desk-inbox')
     expect(inboxRoutine).toBeDefined()
-    expect(h.roster!.findEnabledInboxRoutine()).toBeUndefined()
-    await h.roster!.toggleRoutine(inboxRoutine!.id, true)
-    expect(h.roster!.findEnabledInboxRoutine()?.id).toBe(inboxRoutine!.id)
+    expect(h.roster.findEnabledInboxRoutine()).toBeUndefined()
+    await h.roster.toggleRoutine(inboxRoutine!.id, true)
+    expect(h.roster.findEnabledInboxRoutine()?.id).toBe(inboxRoutine!.id)
 
     writeInboxFile(h, 'note-race.txt')
-    h.roster!.scanInboxNow()
-    const arrivals = h.roster!.getInboxArrivals()
+    h.roster.scanInboxNow()
+    const arrivals = h.roster.getInboxArrivals()
     expect(arrivals.length).toBe(1)
     const arrival = arrivals[0]!
     expect(arrival.status).toBe('new')
 
     let routineRuns = 0
-    const originalRun = h.roster!.runRoutineNow.bind(h.roster!)
-    Reflect.set(h.roster!, 'runRoutineNow', async (...args: Parameters<typeof originalRun>) => {
+    const originalRun = h.roster.runRoutineNow.bind(h.roster)
+    Reflect.set(h.roster, 'runRoutineNow', async (...args: Parameters<typeof originalRun>) => {
       routineRuns += 1
       return originalRun(...args)
     })
@@ -81,15 +77,15 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
       const conflict = r1.status === 409 ? r1 : r2
       expect(conflict.json.errorCode).toBe('inbox_already_handled')
       expect(routineRuns).toBe(1)
-      expect(h.roster!.getInboxArrivals().length).toBe(0)
+      expect(h.roster.getInboxArrivals().length).toBe(0)
 
       // A failed dispatch must release the placeholder so the next attempt can still dispatch.
       writeInboxFile(h, 'note-retry.txt')
-      h.roster!.scanInboxNow()
-      const retryArrival = h.roster!.getInboxArrivals().find(a => a.relativePath.endsWith('note-retry.txt'))
+      h.roster.scanInboxNow()
+      const retryArrival = h.roster.getInboxArrivals().find(a => a.relativePath.endsWith('note-retry.txt'))
       expect(retryArrival).toBeDefined()
       let failOnce = true
-      Reflect.set(h.roster!, 'runRoutineNow', async (...args: Parameters<typeof originalRun>) => {
+      Reflect.set(h.roster, 'runRoutineNow', async (...args: Parameters<typeof originalRun>) => {
         if (failOnce) {
           failOnce = false
           throw new Error('injected routine failure')
@@ -102,17 +98,17 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
       const retried = await postInbox(h, { id: retryArrival!.id, action: 'dispatch' })
       expect(retried.status).toBe(200)
     } finally {
-      Reflect.deleteProperty(h.roster!, 'runRoutineNow')
+      Reflect.deleteProperty(h.roster, 'runRoutineNow')
     }
   }, 120_000)
 
   it('concurrent inbox dispatch falls back to the primary seat exactly once when no inbox routine is enabled', async () => {
     const h = await setup()
-    expect(h.roster!.findEnabledInboxRoutine()).toBeUndefined()
+    expect(h.roster.findEnabledInboxRoutine()).toBeUndefined()
 
     writeInboxFile(h, 'note-primary-race.txt')
-    h.roster!.scanInboxNow()
-    const arrivals = h.roster!.getInboxArrivals()
+    h.roster.scanInboxNow()
+    const arrivals = h.roster.getInboxArrivals()
     expect(arrivals.length).toBe(1)
     const arrival = arrivals[0]!
 
@@ -138,7 +134,7 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
       expect(followups).toBe(1)
       expect(capturedTexts[0]).toContain(arrival.relativePath)
       expect(capturedTexts[0]).not.toContain('财务专席')
-      expect(h.roster!.getInboxArrivals().length).toBe(0)
+      expect(h.roster.getInboxArrivals().length).toBe(0)
     } finally {
       Reflect.deleteProperty(agent!, 'followup')
     }
@@ -271,7 +267,7 @@ describe('Round-4 R7: memory proposal / memory item routes', () => {
     const h = await setup()
     const externalSeat = h.host.getManifest().seats.find(s => s.preset === 'cabinet-external')
     expect(externalSeat).toBeDefined()
-    const extSid = await h.roster!.ensureSeatSession(externalSeat!.id)
+    const extSid = await h.roster.ensureSeatSession(externalSeat!.id)
 
     const extRes = await handlePinMemory(h.ctx, h.host, new Request('http://cabinet.local/api/cabinet.pin-memory', {
       method: 'POST',
@@ -285,7 +281,7 @@ describe('Round-4 R7: memory proposal / memory item routes', () => {
 
     // Positive control: a clean cabinet-general session keeps untrustedContext === false.
     const generalSeat = h.host.getManifest().seats.find(s => s.preset === 'cabinet-general')!
-    const genSid = generalSeat.currentSessionId ?? await h.roster!.ensureSeatSession(generalSeat.id)
+    const genSid = generalSeat.currentSessionId ?? await h.roster.ensureSeatSession(generalSeat.id)
     const genRes = await handlePinMemory(h.ctx, h.host, new Request('http://cabinet.local/api/cabinet.pin-memory', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

@@ -18,7 +18,7 @@ opened: 2026-12-30
 - [x] `walk:dirty` 的非可选步骤若 `checks.length === 0` 必须失败；dirty-seed 专事步骤要么真打开并断言，要么显式 optional；负例证明能抓旧零断言。
 - [x] Gate 7b 对 CSS Module 的 `styles.foo`、`styles['foo']`、解构、别名与动态访问都有确定行为；绕过样例先红后绿。
 - [ ] eval 的 `code_sha` 漂移策略对 live/audit 收紧；当前 HEAD 的 live eval 或明确 BLOCKED 证据落盘，pins 不靠橡皮图章刷新。
-- [ ] 高风险 host spec 迁到真实 controller seam 的清单/计数单调下降；docs 与 ledger 不再声称所有 host spec 都只 mock 昂贵边界。
+- [x] 高风险 host spec 迁到真实 controller seam 的清单/计数单调下降；docs 与 ledger 不再声称所有 host spec 都只 mock 昂贵边界。
 - [ ] M7/M9 至少各有一条可重放的结构不变量或状态核回归，按类级棘轮记录；无新增局部补丁式测试。
 - [ ] 全量门禁与收口证据通过；不新增重型依赖、不碰 `vendor/dsh`。
 
@@ -28,8 +28,8 @@ opened: 2026-12-30
 |---|---|---|---|
 | S1 | walk:dirty 零断言不变量 | 已完成 | `walkStepCoverageProblems` 在 `closeStep` 与最终报告双接线；dirty-seed 专事步骤显式 optional、board 断言替换；`pnpm tdd geometry-invariants` 10/10；`pnpm walk:dirty` green（含 4s restate readiness） |
 | S2 | Gate 7b CSS Module 键名 fail-closed | 已完成 | 解构/别名/动态访问均报错；7 处动态 tone/state 访问改成 typed static map；`pnpm tdd v2-gates` 61/61；client typecheck 通过 |
-| S3 | eval code_sha 漂移策略与当前 HEAD 证据 | 进行中 | 默认漂移 100→1，负例 0/1/2/370 通过；当前 HEAD live 待跑并刷新 pin |
-| S4 | 高风险 host spec 真实 controller seam 收敛 | 进行中 | docs/testing.md 与两份 spec 头已改为 fast harness typed contract stub / bootRealWebStack 真 seam；50/68 迁移与计数账本仍待收口 |
+| S3 | eval code_sha 漂移策略与当前 HEAD 证据 | 进行中 | 默认漂移 100→1，负例 0/1/2/370 通过；3ea75680 的 6 例 live 17/18，定位为 README 四段式正则漏 `输出物`（非模型失败），已扩为 `产出|输出|交付物` 并刷新 dataset_sha；待重跑 6 例并刷新 code_sha |
+| S4 | 高风险 host spec 真实 controller seam 收敛 | 已完成 | `seat-routes` 与 `inbox-memory-routes` 从 fast harness 迁到 `bootRealWebStack`（真实 SessionController / SQLite sessionQuery / WorkspaceRegistry / ScheduleService）；48/69 fast-harness 文件；修正 `routeErrorResponse` 跨 bundle/HMR `instanceof` 口径（`isCabinetDomainError` / `isRevisionConflictError`）；docs/testing 与两份 ledger 已对齐 |
 | S5 | M7/M9 结构不变量与类级记录 | 待推进 | — |
 | S6 | 全量门禁、live 证据、文档账本与收口 | 待推进 | — |
 

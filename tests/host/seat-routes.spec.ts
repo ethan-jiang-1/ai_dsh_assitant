@@ -1,8 +1,7 @@
 /**
- * Round-4 R7 seat-route regressions (BUG-827, BUG-828, BUG-829) on the fast cabinet harness
- * (real AgentLoop / ToolRuntime / WorkspaceRegistry / ScheduleService; `sessionController` and
- * `sessionQuery` are typed contract stubs; only the LLM is replayed). The real-controller seam is
- * `cabinet-real-controller-seams.spec.ts`, not this fast host-logic layer.
+ * Round-4 R7 seat-route regressions (BUG-827, BUG-828, BUG-829) on the real Web-plane stack
+ * (real SessionController / SQLite sessionQuery / WorkspaceRegistry / ScheduleService; only the
+ * LLM is replayed).
  *
  * BUG-827: the `rotation_required` gate never clears after a rotation because a freshly rotated
  *          (blank) session still counts as live; and a seat with no `capabilities` gets a 409 on a
@@ -15,18 +14,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 import { driveOneTurn, postSeat } from './helpers/route-test-calls.ts'
+import { bootRealWebStack, disposeRealWebStacks } from './helpers/real-web-stack.ts'
 
-const harnesses: RealCabinetHarness[] = []
-afterEach(async () => {
-  await Promise.all(harnesses.splice(0).map(h => h.dispose()))
-})
+afterEach(disposeRealWebStacks)
 
-async function setup(): Promise<RealCabinetHarness> {
-  const h = await createRealCabinetHarness({ reconcileRoster: true })
-  harnesses.push(h)
-  return h
+async function setup() {
+  return bootRealWebStack('seat-routes')
 }
 
 describe('Round-4 R7: seat capability gate and effort listener', () => {
@@ -38,7 +32,7 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
       action: 'create', id: 'rot-seat', displayName: '轮转席', preset: 'cabinet-general', clearance: 'internal',
     })
     expect(created.status).toBe(200)
-    const sid = await h.roster!.ensureSeatSession('rot-seat')
+    const sid = await h.roster.ensureSeatSession('rot-seat')
     await driveOneTurn(h, sid)
 
     const blocked = await postSeat(h, {
@@ -97,7 +91,7 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
     })
     expect(noCaps.status).toBe(200)
     expect((noCaps.json.seat as { capabilities?: unknown }).capabilities).toBeUndefined()
-    const noCapsSid = await h.roster!.ensureSeatSession('nocap-seat')
+    const noCapsSid = await h.roster.ensureSeatSession('nocap-seat')
     await driveOneTurn(h, noCapsSid)
 
     const rename = await postSeat(h, {
@@ -130,7 +124,7 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
       capabilities: { modelProfile: { reasoningEffort: 'inherit', maxTokens: 1000 } },
     })
     expect(created.status).toBe(200)
-    const sid = await h.roster!.ensureSeatSession('mt-profile-seat')
+    const sid = await h.roster.ensureSeatSession('mt-profile-seat')
     await driveOneTurn(h, sid)
 
     const maxTokensOnly = await postSeat(h, {
@@ -177,17 +171,17 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
       capabilities: { modelProfile: { reasoningEffort: 'inherit', maxTokens: 1234 } },
     })
     expect(created.status).toBe(200)
-    const sid = await h.roster!.ensureSeatSession('mt-seat')
+    const sid = await h.roster.ensureSeatSession('mt-seat')
 
-    const effort = Reflect.get(h.roster!, 'effort') as object
+    const effort = Reflect.get(h.roster, 'effort') as object
     const disposers = Reflect.get(effort, 'effortDisposers') as Map<string, () => void>
     expect(disposers.has(sid)).toBe(true)
 
-    h.roster!.syncDispatchTools()
+    h.roster.syncDispatchTools()
     expect(disposers.has(sid)).toBe(true)
 
     // A second sync must be idempotent too (no duplicate listener, no disposal).
-    h.roster!.syncDispatchTools()
+    h.roster.syncDispatchTools()
     expect(disposers.has(sid)).toBe(true)
   }, 120_000)
 
@@ -286,7 +280,7 @@ describe('Round-4 R7: seat capability gate and effort listener', () => {
       action: 'create', id: 'busy-seat', displayName: '忙碌席', preset: 'cabinet-general', clearance: 'internal',
     })
     expect(created.status).toBe(200)
-    const sid = await h.roster!.ensureSeatSession('busy-seat')
+    const sid = await h.roster.ensureSeatSession('busy-seat')
     const agent = h.ctx.agents.get(SessionId(sid))
     expect(agent).toBeDefined()
     const originalStatus = Object.getOwnPropertyDescriptor(agent!, 'status')

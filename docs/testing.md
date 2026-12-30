@@ -20,8 +20,8 @@
 
 1. **DSH-First 测试底座（不重复造轮子，不装重型 Eval 包）**
    - 直接复用 `vendor/dsh/` 公开测试与观测原语（`dsh-agent-loop-testkit`、`dsh-llm-replay`、`dsh-llm-mock-server`、`dsh-session-snapshot`、`dsh-sdk-client`、`dsh-client-test-runtime`、`dsh-remote-mock` 等；仅进根 `devDependencies`，绝不碰 `vendor/dsh/`）。
-   - **只 Mock 昂贵/非确定性边界（LLM、外网、时钟）**，其余走真实 `AgentLoop`、`ToolRuntime`、`SessionStore`、`WebServer` / `ClientConnection` / `ScheduleService` / `SlotRegistry` 与 built `lib/`；`dsh-llm-replay` 必调 `assertConsumed()`。
-   - 快测用 `tests/host/helpers/real-cabinet-harness.ts`：`sessionController` / `sessionQuery` 是 typed contract stub，只用于 host 逻辑层；**不要把它称为真控制器证明**。真实 `SessionController` / SQLite `sessionQuery` / `WorkspaceRegistry` / `ScheduleService` 接缝由 `tests/host/cabinet-real-controller-seams.spec.ts` 经 `bootRealWebStack` 覆盖。
+   - **除下一行明确标注的 host fast harness typed contract stub 外，只 Mock 昂贵/非确定性边界（LLM、外网、时钟）**；其余走真实 `AgentLoop`、`ToolRuntime`、`SessionStore`、`WebServer` / `ClientConnection` / `ScheduleService` / `SlotRegistry` 与 built `lib/`；`dsh-llm-replay` 必调 `assertConsumed()`。
+   - 快测用 `tests/host/helpers/real-cabinet-harness.ts`：`sessionController` / `sessionQuery` 是 typed contract stub，只用于 host 逻辑层；**不要把它称为真控制器证明**。真实 `SessionController` / SQLite `sessionQuery` / `WorkspaceRegistry` / `ScheduleService` 接缝由 `tests/host/cabinet-real-controller-seams.spec.ts`、`seat-routes.spec.ts`、`inbox-memory-routes.spec.ts` 经 `bootRealWebStack` 覆盖。
    - 禁引 `promptfoo`、`deepeval`、`ragas`、`inspect_ai` 等重型框架；插件按 §五 五级台阶交付。
 
 2. **反假绿，验世界终态**

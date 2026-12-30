@@ -6,13 +6,13 @@
  * and the shipped `dsh-smart-assistant` bundle patches (`cabinet-host` + `cabinet-roster`) —
  * ZERO `ctx.provide('sessionController'|'workspaceRegistry'|'sessionQuery'|'schedule', ...)` stubs.
  *
- * Proves real end-to-end host seams against real DSH services (10 tests):
+ * Proves real end-to-end host seams against real DSH services:
  * 1. `cabinet-roster` activates alongside real `sessionController`, `workspaceRegistry`, `sessionQuery`, `schedule`;
  * 2. Seat provisioning/rotation, Matter open->archive->reopen, Schedule retargeting, and `rename` persistence;
  * 3. `ArchivedSessionGate` turn rejection, `observeSession` lease disposal, preset topic projection,
  *    and CJK `lexicalFallbackSessionSearch` confidential taint propagation + external refusal.
  */
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -31,6 +31,16 @@ afterEach(async () => {
 })
 
 describe('real DSH Web-plane controller seams (zero sessionController/workspaceRegistry/sessionQuery stubs)', () => {
+  it('bootRealWebStack.installReplay writes child replay fixtures from childEntries', async () => {
+    const h = await bootRealWebStack('replay-child-entries')
+    const handle = h.installReplay({
+      entries: [{ kind: 'chunks', chunks: textStreamChunks('parent') }],
+      childEntries: [[textStreamChunks('child')]],
+    })
+    expect(existsSync(join(h.home, 'replay', 'run-1', 'child-1.jsonl'))).toBe(true)
+    handle.dispose()
+  })
+
   it('activates cabinet-roster over real sessionController, workspaceRegistry, sessionQuery, and schedule, and provisions & rotates real persisted seat sessions', async () => {
     const { ctx } = await bootRealWebStack('seat-lifecycle')
 

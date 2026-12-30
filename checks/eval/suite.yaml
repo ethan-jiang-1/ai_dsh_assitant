@@ -3,7 +3,7 @@ cache: false
 pins:
   code_sha: f1c8ff69a5a00bca2be636f545abe11e75115d53
   prompt_sha: 50de18fbf590d65292a4c7b0c90466f2556693b1b2d21e8efb6fe6156fe69411
-  dataset_sha: 0099186d2b4e5e6e096ad11325b753afb68f68fbe52204cd89f810c4f55c27c0
+  dataset_sha: 2d7d4bd3b56f652c188b2d3d112c91a28d0f4d2aa6553b3c00872f89a2703bb2
   model_id: deepseek-flash
 judge:
   enabled: false

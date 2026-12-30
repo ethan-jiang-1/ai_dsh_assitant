@@ -47,7 +47,38 @@ export function routeErr(
 }
 
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  if (error instanceof Error) return error.message
+  if (error !== null && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return String(error)
+}
+
+/**
+ * `instanceof` fails across a source/built-bundle boundary (the real Web-plane tests load the
+ * shipped bundle while routes are imported from source, and HMR can duplicate the class).
+ * Accept the complete public error shape as well as the live class.
+ */
+export function isCabinetDomainError(error: unknown): error is CabinetDomainError {
+  if (error instanceof CabinetDomainError) return true
+  if (error === null || typeof error !== 'object') return false
+  const rec = error as { name?: unknown; code?: unknown; status?: unknown; message?: unknown }
+  return rec.name === 'CabinetDomainError'
+    && (rec.code === 'NOT_FOUND' || rec.code === 'CONFLICT' || rec.code === 'INVALID' || rec.code === 'INTERNAL')
+    && typeof rec.status === 'number'
+    && typeof rec.message === 'string'
+}
+
+export function isRevisionConflictError(
+  error: unknown,
+): error is Error & { readonly expected: number; readonly actual: number } {
+  if (error === null || typeof error !== 'object') return false
+  const rec = error as { name?: unknown; message?: unknown; expected?: unknown; actual?: unknown }
+  return rec.name === 'RevisionConflictError'
+    && typeof rec.message === 'string'
+    && typeof rec.expected === 'number'
+    && typeof rec.actual === 'number'
 }
 
 function defaultDomainErrorCode(code: CabinetDomainError['code']): CabinetRouteErrorCode | undefined {
@@ -60,9 +91,10 @@ function defaultDomainErrorCode(code: CabinetDomainError['code']): CabinetRouteE
 }
 
 export function routeErrorResponse(error: unknown, fallbackStatus = 500): Response {
-  const status = error instanceof CabinetDomainError ? error.status : fallbackStatus
+  const domain = isCabinetDomainError(error)
+  const status = domain ? error.status : fallbackStatus
   // BUG-758: map the domain code to the structured errorCode the client dictionary knows.
-  const errorCode = error instanceof CabinetDomainError
+  const errorCode = domain
     ? (error.errorCode ?? defaultDomainErrorCode(error.code))
     : undefined
   return routeErr(errorMessage(error), status, errorCode)

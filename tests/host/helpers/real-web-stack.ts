@@ -12,8 +12,10 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { boot, bundlePatchPaths, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import type {} from '../../../packages/dsh-smart-assistant/src/host/service.ts'
 import type {} from '../../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
+import { buildReplaySessionJsonl, DEFAULT_REPLAY_PROVIDERS, type RealCabinetHarness } from './real-cabinet-harness.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const BUNDLE_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
@@ -137,9 +139,53 @@ export async function bootRealWebStack(label: string) {
       () => {},
       pathToFileURL(join(BUNDLE_DIR, 'package.json')).href,
     )
-    const dispose = () => ctx.fiber.dispose()
+    const replays: Array<{ dispose(): void }> = []
+    let replayRunIdx = 0
+    const installReplay: RealCabinetHarness['installReplay'] = ({ entries, childEntries = [], providers }) => {
+      replayRunIdx += 1
+      const runDir = join(home, 'replay', `run-${replayRunIdx}`)
+      mkdirSync(runDir, { recursive: true })
+      const overrideFile = join(runDir, 'primary.override.json')
+      writeFileSync(overrideFile, JSON.stringify(entries), 'utf8')
+      const childFiles = childEntries.map((calls, idx) => {
+        const childPath = join(runDir, `child-${idx + 1}.jsonl`)
+        writeFileSync(
+          childPath,
+          buildReplaySessionJsonl(calls, {
+            id: `replay-child-${replayRunIdx}-${idx + 1}`,
+            createdAt: 1_000 + idx,
+            delegationDepth: 1,
+          }),
+          'utf8',
+        )
+        return childPath
+      })
+      const handle = installLlmReplay(ctx, {
+        file: overrideFile,
+        overrideFile,
+        childFiles,
+        providers: providers ?? DEFAULT_REPLAY_PROVIDERS,
+      })
+      replays.push(handle)
+      return handle
+    }
+    const dispose = async () => {
+      for (const replay of replays.splice(0)) {
+        try { replay.dispose() } catch { /* best-effort test teardown */ }
+      }
+      await ctx.fiber.dispose()
+    }
     booted.push({ dispose })
-    return { ctx, home, dispose }
+    return {
+      ctx,
+      home,
+      host: ctx.cabinetHost,
+      roster: ctx.cabinetRoster,
+      deskDir: ctx.cabinetHost.deskDir,
+      dataDir: ctx.cabinetHost.dataDir,
+      installReplay,
+      dispose,
+    }
   } finally {
     if (savedHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
     else process.env.DSH_HOME = savedHome

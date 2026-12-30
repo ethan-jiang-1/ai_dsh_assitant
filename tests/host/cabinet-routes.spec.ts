@@ -686,6 +686,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const enableInbox = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: 'inbox-finance-check', enabled: true })
       expect(enableInbox.status).toBe(200)
       writeFileSync(join(h.deskDir, 'inbox', 'q4-budget.csv'), 'item,amount\ncost,1200\n', 'utf8')
+      h.roster.scanInboxNow()
       await vi.waitFor(async () => {
         const probe = await h.call('/api/cabinet.state')
         const probeArrivals = probe.json.inboxArrivals as Array<{ fileName: string }>
@@ -708,6 +709,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const reloc = await h.call('/api/cabinet.desk', 'POST', { action: 'relocate', deskDir: newDesk })
       expect(reloc.status).toBe(200)
       writeFileSync(join(newDesk, 'inbox', 'new-sheet.csv'), 'k,v\na,1\n', 'utf8')
+      h.roster.scanInboxNow()
       await vi.waitFor(async () => {
         const probe = await h.call('/api/cabinet.state')
         expect((probe.json.inboxArrivals as Array<{ fileName: string }>).some(a => a.fileName === 'new-sheet.csv')).toBe(true)

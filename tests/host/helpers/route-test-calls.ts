@@ -39,26 +39,30 @@ export async function callRoute(
   return { status: response.status, json, text }
 }
 
-export function postSeat(h: RealCabinetHarness, body: unknown): Promise<R7RouteResult> {
+export function postSeat(h: Pick<RealCabinetHarness, 'ctx' | 'host' | 'roster'>, body: unknown): Promise<R7RouteResult> {
   return callRoute(request => handlePostSeat(h.ctx, h.host, h.roster!, request), '/api/cabinet.seat', body)
 }
 
-export function postInbox(h: RealCabinetHarness, body: unknown): Promise<R7RouteResult> {
+export function postInbox(h: Pick<RealCabinetHarness, 'ctx' | 'host' | 'roster'>, body: unknown): Promise<R7RouteResult> {
   return callRoute(request => handleInbox(h.ctx, h.host, h.roster!, request), '/api/cabinet.inbox', body)
 }
 
-export function postMemoryProposal(h: RealCabinetHarness, body: unknown): Promise<R7RouteResult> {
+export function postMemoryProposal(h: Pick<RealCabinetHarness, 'ctx' | 'host' | 'roster'>, body: unknown): Promise<R7RouteResult> {
   return callRoute(request => handleMemoryProposal(h.ctx, h.host, request), '/api/cabinet.memory-proposal', body)
 }
 
-export function postMemoryItem(h: RealCabinetHarness, body: unknown): Promise<R7RouteResult> {
+export function postMemoryItem(h: Pick<RealCabinetHarness, 'ctx' | 'host' | 'roster'>, body: unknown): Promise<R7RouteResult> {
   return callRoute(request => handleMemoryItem(h.ctx, h.host, request), '/api/cabinet.memory-item', body)
 }
 
 /**
  * Drive one real (replayed) turn on a seat session so DSH's `blank` metadata flips to false.
  */
-export async function driveOneTurn(h: RealCabinetHarness, sessionId: string, text = 'ready'): Promise<void> {
+export async function driveOneTurn(
+  h: Pick<RealCabinetHarness, 'ctx' | 'installReplay'>,
+  sessionId: string,
+  text = 'ready',
+): Promise<void> {
   const agent = h.ctx.agents.get(SessionId(sessionId))
   if (agent === undefined) throw new Error(`No live agent for session ${sessionId}`)
   const replay = h.installReplay({ entries: [{ kind: 'chunks', chunks: textStreamChunks(text) }] })

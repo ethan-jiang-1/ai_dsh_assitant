@@ -6,7 +6,7 @@
 
 ## 目录结构
 
-- `suite.yaml`：三重钉死（`code_sha` git 提交、`prompt_sha` 模型可见产物 64 位 SHA-256 内容哈希、`dataset_sha` 题库哈希）、禁缓存、`repeat >= 3` 与异源 Judge 声明配置（`pins.prompt_sha` 仅在真实跑过 `--mode live` 后刷新，严禁未经模型实跑橡皮图章刷 pin）。
+- `suite.yaml`：三重钉死（`code_sha` git 提交、`prompt_sha` 模型可见产物 64 位 SHA-256 内容哈希、`dataset_sha` 题库哈希）、禁缓存、`repeat >= 3` 与异源 Judge 声明配置（`pins.prompt_sha` 仅在真实跑过 `--mode live` 后刷新，严禁未经模型实跑橡皮图章刷 pin）。`code_sha` 默认只允许落后 1 个 pin-refresh commit；任何其他提交都必须重跑当前 HEAD 的 live eval，不能沿用旧证据。
 - `cases/`：按行为簇分组的声明式 YAML 错题银行；每条用例的 `clause: [AB-n]` 引用 [`docs/contracts/agent-behavior.md`](../../docs/contracts/agent-behavior.md) 的条款（统一走 `engine: cabinet-host`，原重复 `engine: sdk` 轨道已退役）。
 - `lib/prompt-sha.ts`：计算模型可见资产（`personas/`、`presets/`、`packs/executive-cabinet/`、`patches/`、`headless.patch.yml`、纯提示词模块、9 个工具注册文件的 `defineTool` 可见字段 AST 切片与 golden prompt snapshots）的确定性 64 位 SHA-256 内容哈希。
 - `lib/config-audit.ts`：注释剥离、配置体检门禁（`evalPromptShaProblems` / `evalDatasetShaProblems` / `evalPinStalenessProblems`）、用例预检（拒收已退役 `engine: sdk` 与空/非法检查项）与条款可追溯审计（`auditEvalClauseTraceability`）。

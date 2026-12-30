@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { DeskInboxWatcher } from '../../packages/dsh-smart-assistant/src/host/inbox-watcher.ts'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-shared.ts'
-import { routeErrorResponse } from '../../packages/dsh-smart-assistant/src/host/routes/shared.ts'
+import { isRevisionConflictError, routeErrorResponse } from '../../packages/dsh-smart-assistant/src/host/routes/shared.ts'
 import { handleGetState } from '../../packages/dsh-smart-assistant/src/host/routes/state-route.ts'
 import { handleDispatch, handleMatter } from '../../packages/dsh-smart-assistant/src/host/routes/workflow-routes.ts'
 import { KeyedSerialQueue } from '../../packages/dsh-smart-assistant/src/host/serial-queue.ts'
@@ -209,6 +209,22 @@ describe('CabinetHostService drainWrites, replaceMattersProjection, errorCode, a
 
     const fallbackRes = routeErrorResponse(new CabinetDomainError('NOT_FOUND', 404, 'missing'))
     await expect(fallbackRes.json()).resolves.toEqual({ ok: false, errorCode: 'not_found', error: 'missing' })
+
+    // Built-bundle/HMR duplicate classes fail `instanceof`; the public shape still maps.
+    const crossBundleRes = routeErrorResponse({
+      name: 'CabinetDomainError',
+      code: 'CONFLICT',
+      status: 409,
+      message: 'rotate first',
+      errorCode: 'rotation_required',
+    })
+    await expect(crossBundleRes.json()).resolves.toEqual({
+      ok: false,
+      errorCode: 'rotation_required',
+      error: 'rotate first',
+    })
+    expect(isRevisionConflictError({ name: 'RevisionConflictError', message: 'stale', expected: 1, actual: 2 })).toBe(true)
+    expect(isRevisionConflictError(new Error('ordinary'))).toBe(false)
 
     const root = mkTmpDir('vitest', 'serial-inbox-')
     tempDirs.push(root)
