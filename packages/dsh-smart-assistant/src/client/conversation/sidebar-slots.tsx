@@ -25,6 +25,13 @@ import sharedStyles from '../contract/shared.module.css'
 import { applyTurnIntentWithSync } from './composer-controls'
 import styles from './conversation.module.css'
 
+const MATTER_TAG_CLASS: Readonly<Record<'ok' | 'warn' | 'err' | 'run', string | undefined>> = {
+  ok: sharedStyles.ok,
+  warn: sharedStyles.warn,
+  err: sharedStyles.err,
+  run: sharedStyles.run,
+}
+
 export { clearanceLabel, seatBadge, tierLabel }
 
 export function createSeatLeading(store: CabinetClientStore): (props: { sessionId: string }) => ReactElement | null {
@@ -930,7 +937,7 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
                 type="button"
                 data-testid="dsha-header-matter-tag"
                 data-dsha-header-matter-tag="1"
-                className={cls(sharedStyles.cabTag, styles.headerMatterTag, mv.cls !== '' && sharedStyles[mv.cls])}
+                className={cls(sharedStyles.cabTag, styles.headerMatterTag, mv.cls !== '' && MATTER_TAG_CLASS[mv.cls])}
                 title={t('点击查看并答复待拍板项', 'Click to review pending items')}
                 onClick={openMatterPending}
               >
@@ -938,7 +945,7 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
               </button>
             ) : (
               <span
-                className={cls(sharedStyles.cabTag, styles.headerMatterTag, mv.cls !== '' && sharedStyles[mv.cls])}
+                className={cls(sharedStyles.cabTag, styles.headerMatterTag, mv.cls !== '' && MATTER_TAG_CLASS[mv.cls])}
                 data-dsha-header-matter-tag="1"
                 data-testid="dsha-header-matter-tag"
               >

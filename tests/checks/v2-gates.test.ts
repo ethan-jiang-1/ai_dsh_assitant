@@ -2010,6 +2010,20 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
       [
         "import styles from './contract/a.module.css'",
         'export const inject = [] as const',
+        'export function alias() { const s = styles; return s.present }',
+        'export function destructured() { const { present } = styles; return present }',
+        'export function dynamic(k: string) { return styles[k] }',
+      ].join('\n'),
+      'utf8',
+    )
+    const bypassProblems = clientScriptSafetyProblems({ clientDir: badKeyDir, bundlePath })
+    expect(bypassProblems.some(p => p.includes('alias/destructuring/value'))).toBe(true)
+    expect(bypassProblems.some(p => p.includes('is dynamic'))).toBe(true)
+    writeFileSync(
+      join(badKeyDir, 'index.ts'),
+      [
+        "import styles from './contract/a.module.css'",
+        'export const inject = [] as const',
         'export function apply(arg: { styles: { foo: string } }) {',
         '  const local = arg.styles.foo',
         '  return [styles.present, styles.mobileOnly, styles.narrowOnly, styles.gridOnly, local]',

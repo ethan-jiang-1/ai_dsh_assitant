@@ -26,6 +26,12 @@ import { ViewFooter, type CompanionViewProps } from './view-footer'
 
 export { CABINET_PROGRESS_VIEW_ID }
 
+const DISPATCH_STEP_CLASS = {
+  done: styles.done,
+  running: styles.running,
+  warn: styles.warn,
+} as const
+
 const BOUNDARY_SUMMARY: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   'cabinet-sealed': [
     '物理断网隔离：不能访问公网、无通用命令行，只访问干净工作台与显式授权目录，确保私密财务与经营数据绝不外泄。',
@@ -413,7 +419,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                       {d.steps.map((s, idx) => (
                         <span
                           key={String(idx)}
-                          className={cls(styles.stepPill, styles[s.status])}
+                          className={cls(styles.stepPill, DISPATCH_STEP_CLASS[s.status])}
                         >
                           {`${s.status === 'done' ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`}
                         </span>

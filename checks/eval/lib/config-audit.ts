@@ -554,7 +554,9 @@ export function evalPinStalenessProblems(input: {
 }): string[] {
   const problems: string[] = []
   const codeSha = typeof input.pins.code_sha === 'string' ? input.pins.code_sha : ''
-  const maxDrift = input.maxCodePinDriftCommits ?? 100
+  // A pin-refresh commit itself necessarily lands one commit after the live-tested code. Any
+  // additional commit must rerun live eval; a 100-commit allowance let stale evidence pass.
+  const maxDrift = input.maxCodePinDriftCommits ?? 1
 
   if (input.codePinReachable === false) {
     problems.push(`pins.code_sha (${codeSha.slice(0, 8)}) is not a reachable git commit in this repository`)

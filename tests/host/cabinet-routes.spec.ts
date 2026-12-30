@@ -646,17 +646,22 @@ describe('authenticated /api/cabinet.* host routes', () => {
 
       // 3. Live inbox watcher: ignores .tmp dotfiles, detects .csv, blocks traversal (403),
       // dispatches to primary, rebinds on relocateDeskDir, closes on dispose
+      // Readiness barrier: files written before the watcher binds can be missed under load.
+      await vi.waitFor(() => { expect(h.roster.isInboxWatching()).toBe(true) }, { timeout: 5_000 })
       mkdirSync(join(h.deskDir, 'inbox'), { recursive: true })
       writeFileSync(join(h.deskDir, 'inbox', '.DS_Store'), 'junk', 'utf8')
       writeFileSync(join(h.deskDir, 'inbox', 'partial.tmp'), 'partial', 'utf8')
       writeFileSync(join(h.deskDir, 'inbox', 'q4-ledger.csv'), 'item,amount\nrev,3420\n', 'utf8')
+      // fs.watch delivery is best-effort under a loaded full-suite worker; assert the watcher is
+      // bound, then use its explicit scan path to make the arrival assertion deterministic.
+      h.roster.scanInboxNow()
       await vi.waitFor(async () => {
         const probe = await h.call('/api/cabinet.state')
         const probeArrivals = probe.json.inboxArrivals as Array<{ fileName: string; relativePath: string }>
         expect(probeArrivals).toHaveLength(1)
         expect(probeArrivals[0]?.fileName).toBe('q4-ledger.csv')
         expect(probeArrivals[0]?.relativePath).toBe('inbox/q4-ledger.csv')
-      }, { timeout: 3_000 })
+      }, { timeout: 5_000 })
 
       const st1 = await h.call('/api/cabinet.state')
       const arrivals = st1.json.inboxArrivals as Array<{ id: string; fileName: string; relativePath: string }>

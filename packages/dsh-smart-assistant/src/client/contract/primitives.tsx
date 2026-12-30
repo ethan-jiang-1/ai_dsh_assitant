@@ -8,6 +8,13 @@ import sharedStyles from './shared.module.css'
 
 export const cls = (...parts: ReadonlyArray<string | false | null | undefined>): string => parts.filter(Boolean).join(' ')
 
+const CAB_TAG_TONE_CLASS = {
+  ok: sharedStyles.ok,
+  warn: sharedStyles.warn,
+  err: sharedStyles.err,
+  run: sharedStyles.run,
+} as const
+
 /**
  * Collapse a one-element children array so React sees a single child, not a list.
  *
@@ -202,7 +209,7 @@ export const cabTag = (
   extra?: { className?: string | undefined; 'data-testid'?: string | undefined; key?: string | undefined },
 ): ReactElement => {
   const { key, className, ...rest } = extra ?? {}
-  return <span key={key} className={cls(sharedStyles.cabTag, mod !== '' && sharedStyles[mod], className)} {...rest}>{text}</span>
+  return <span key={key} className={cls(sharedStyles.cabTag, mod !== '' && CAB_TAG_TONE_CLASS[mod], className)} {...rest}>{text}</span>
 }
 
 export const rdrBtn = (
@@ -402,12 +409,19 @@ export const nTag = (tone: TagTone, children: ReactNode, id?: string): ReactElem
   <NTag tone={tone} {...(id ? { 'data-testid': id } : {})}>{children}</NTag>
 )
 
+const STATE_DOT_CLASS = {
+  done: primStyles.done,
+  warning: primStyles.warning,
+  ongoing: primStyles.ongoing,
+  error: primStyles.error,
+} as const
+
 export function NStateDot(props: { state: 'done' | 'warning' | 'ongoing' | 'error' | 'idle'; size?: number; className?: string }): ReactElement {
   const NativeStateDot = primComp('StateDot')
   if (NativeStateDot !== undefined) {
     return <NativeStateDot {...props} />
   }
-  const stateCls = props.state !== 'idle' ? primStyles[props.state] : undefined
+  const stateCls = props.state !== 'idle' ? STATE_DOT_CLASS[props.state] : undefined
   return <span className={cls(primStyles.dotFb, stateCls, props.className)} aria-hidden={true} />
 }
 

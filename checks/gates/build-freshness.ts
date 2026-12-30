@@ -322,6 +322,12 @@ function collectLocalBindings(node: ts.Node, out: Set<string>): void {
   }
 }
 
+function staticCssKey(node: ts.Expression | undefined): string | undefined {
+  if (node === undefined) return undefined
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
+  return undefined
+}
+
 function checkCssModuleKeyReferences(
   file: string,
   sourceText: string,
@@ -367,6 +373,26 @@ function checkCssModuleKeyReferences(
         nextShadowed = new Set([...shadowed, ...added])
       }
     }
+    if (ts.isIdentifier(node) && !nextShadowed.has(node.text) && localImports.has(node.text)) {
+      const parent = node.parent
+      const isDirectAccess = (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent))
+        && parent.expression === node
+      const isDeclarationOrPropertyName = (ts.isPropertyAccessExpression(parent) && parent.name === node)
+        || (ts.isPropertyAssignment(parent) && parent.name === node)
+        || (ts.isPropertySignature(parent) && parent.name === node)
+        || (ts.isMethodDeclaration(parent) && parent.name === node)
+        || ts.isImportClause(parent)
+        || ts.isNamespaceImport(parent)
+        || ts.isImportSpecifier(parent)
+        || ts.isTypeQueryNode(parent)
+      if (!isDirectAccess && !isDeclarationOrPropertyName) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        problems.push(
+          `${file}:${line}: CSS Module namespace "${node.text}" is used through an alias/destructuring/value — `
+          + `use direct static property access (${node.text}.key) so Gate 7b can verify it`,
+        )
+      }
+    }
     if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && !nextShadowed.has(node.expression.text)) {
       const entry = localImports.get(node.expression.text)
       if (entry !== undefined && !entry.classes.has(node.name.text)) {
@@ -379,14 +405,26 @@ function checkCssModuleKeyReferences(
       ts.isElementAccessExpression(node)
       && ts.isIdentifier(node.expression)
       && !nextShadowed.has(node.expression.text)
-      && node.argumentExpression !== undefined
-      && ts.isStringLiteral(node.argumentExpression)
     ) {
       const entry = localImports.get(node.expression.text)
-      if (entry !== undefined && !entry.classes.has(node.argumentExpression.text)) {
+      if (entry !== undefined) {
+        const key = staticCssKey(node.argumentExpression)
+        if (key === undefined) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          problems.push(
+            `${file}:${line}: CSS Module key "${node.expression.text}[…]" is dynamic — `
+            + 'use a static property access so Gate 7b can verify it',
+          )
+          ts.forEachChild(node, (child) => { visit(child, nextShadowed) })
+          return
+        }
+        if (entry.classes.has(key)) {
+          ts.forEachChild(node, (child) => { visit(child, nextShadowed) })
+          return
+        }
         const line = sf.getLineAndCharacterOfPosition(node.argumentExpression.getStart(sf)).line + 1
         problems.push(
-          `${file}:${line}: CSS Module key "${node.expression.text}[${JSON.stringify(node.argumentExpression.text)}]" is not defined in ${entry.target}`,
+          `${file}:${line}: CSS Module key "${node.expression.text}[${JSON.stringify(key)}]" is not defined in ${entry.target}`,
         )
       }
     }

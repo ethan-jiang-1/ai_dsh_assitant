@@ -367,7 +367,10 @@ export function createCabinetPanel(
             aria-live={banner.tone === 'err' ? 'assertive' : 'polite'}
             data-dsha-tone={banner.tone}
             {...(banner.tone === 'err' ? { 'data-dsha-err': '1' } : {})}
-            className={cls(sharedStyles.cabNotice, banner.tone !== 'warn' && sharedStyles[banner.tone])}
+            className={cls(
+              sharedStyles.cabNotice,
+              banner.tone === 'ok' ? sharedStyles.ok : banner.tone === 'err' ? sharedStyles.err : undefined,
+            )}
           >
             <span>{banner.text}</span>
             {!isRelocating

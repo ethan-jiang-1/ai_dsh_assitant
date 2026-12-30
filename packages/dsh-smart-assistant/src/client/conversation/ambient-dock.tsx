@@ -13,6 +13,12 @@ import { mountedSid } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
 
+const DOCK_TONE_CLASS = {
+  info: styles.info,
+  warn: styles.warn,
+  err: styles.err,
+} as const
+
 const dismissedApplied = new Set<string>()
 const confirmedInDock = new Set<string>()
 const dismissKey = (sessionId: string | undefined, proposalId: string): string => `${sessionId ?? ''}:${proposalId}`
@@ -147,7 +153,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         data-testid={testId}
         data-dsha-dock-pill="1"
         {...(mod !== '' ? { 'data-dsha-tone': mod } : {})}
-        className={cls(styles.dockPill, mod !== '' && styles[mod])}
+        className={cls(styles.dockPill, mod !== '' && DOCK_TONE_CLASS[mod])}
       >
         <span className={styles.dockTxt} title={title}>{txtContent}</span>
         {tailSlots(tail)}

@@ -60,6 +60,7 @@ import {
   evaluateLocaleTextPurity,
   parseViewportMatrix,
   parseViewportSize,
+  walkStepCoverageProblems,
 } from './geometry-invariants.ts'
 import { auditCurrentPage } from './explore-kit.ts'
 import { mkTmpDir } from '../../tools/dev/tmp.ts'
@@ -508,6 +509,10 @@ const isKnownNativeAnnouncement = (line: string): boolean => /^http 404: .*\/api
 
 function closeStep(step: WalkStep): void {
   const b = activeBrowser()
+  const coverage = walkStepCoverageProblems([step])
+  if (coverage.length > 0) {
+    record(step, { name: 'step-has-assertions', ok: false, detail: coverage[0] })
+  }
   const before = stepBeforeCursor.get(step) ?? { problems: 0, exceptions: 0, failed: 0 }
   const after = {
     problems: b.consoleProblems.slice(before.problems),
@@ -841,6 +846,11 @@ try {
   await checkNoHtmlCommentLeak(progress)
   await checkSurfacePhysics(progress)
   if (dirtySeed) {
+    await check(progress, 'dirty-seed-matter-open-and-deliverable-visible', `(() => {
+      const open = document.querySelector('[data-testid="dsha-board-open-${DIRTY_SEED_IDS.matterId}"]')
+      const deliverable = document.querySelector('[data-testid="dsha-board-deliv-${DIRTY_SEED_IDS.matterId}-${DIRTY_SEED_IDS.deliverableDir}"]')
+      return { ok: open !== null && deliverable !== null, open: open !== null, deliverable: deliverable !== null }
+    })()`)
     // BUG-174: controlled pending-item input on the Progress Board must echo keystrokes across React re-renders.
     await check(progress, 'board-pending-input-echoes-keystrokes', `(async () => {
       ${PAGE_WAIT_HELPERS}
@@ -941,7 +951,10 @@ try {
       // BUG-151: overdue commitment restate moved to Routines closes inline editor, persists to disk, and Undo reverts disk.
       const restateRes = asRecord(await browser.evaluate(`(async () => {
         ${PAGE_WAIT_HELPERS}
-        const btn = document.querySelector('[data-testid="dsha-overdue-restate-${DIRTY_SEED_IDS.overdueCommitId}"]')
+        const btn = await waitUntil(
+          () => document.querySelector('[data-testid="dsha-overdue-restate-${DIRTY_SEED_IDS.overdueCommitId}"]'),
+          4000,
+        )
         if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'restate button missing' }
         btn.click()
         const cardSelector = '[data-testid="dsha-overdue-${DIRTY_SEED_IDS.overdueCommitId}"]'
@@ -1217,7 +1230,9 @@ try {
     throw new Error(`walk: could not return to the primary lobby after the seat loop (backPrimary=${JSON.stringify(backPrimary ?? null)})`)
   }
   const hasBoardMatter = await browser.evaluate('document.querySelector(\'[data-testid^="dsha-board-open-"]\') !== null') === true
-  const matter = newStep('专事 · 进展与成果与交接轨', { optional: !hasBoardMatter })
+  // Dirty-seed verifies the board & deliverable on the active Lobby session above; the dedicated
+  // matter canvas is not reached in that mode. Keep the skip explicit instead of a zero-check pass.
+  const matter = newStep('专事 · 进展与成果与交接轨', { optional: dirtySeed || !hasBoardMatter })
   await clickAndWait(clickText('进展与成果', TAB, true))
   const openedMatter = dirtySeed
     ? { ok: false, note: 'dirty-seed verifies board & deliverable directly on active Lobby session' }
@@ -1586,6 +1601,7 @@ try {
 } finally {
   if (browser !== undefined) await browser.settle()
   if (teardownService !== undefined) teardownService()
+  for (const problem of walkStepCoverageProblems(steps)) failures.push(problem)
   const walkPassed = fatal === undefined && failures.length === 0
   if (probeHome !== undefined && !keepTmp && walkPassed) {
     try { rmSync(probeHome, { recursive: true, force: true, maxRetries: 3 }) } catch { /* best-effort cleanup */ }

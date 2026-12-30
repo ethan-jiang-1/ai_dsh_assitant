@@ -971,3 +971,19 @@ export function evaluateDanglingAriaRefs(
 ): { readonly ok: boolean; readonly dangling: readonly DanglingAriaRef[] } {
   return { ok: refs.length === 0, dangling: refs }
 }
+
+export interface WalkStepCoverage {
+  readonly title: string
+  readonly optional: boolean
+  readonly checks: readonly unknown[]
+}
+
+/**
+ * Non-optional walk steps must carry at least one assertion. A step with no checks used to print
+ * `ok` and leave the whole surface uncovered (the dirty-seed matter step, 2026-12-30 audit).
+ */
+export function walkStepCoverageProblems(steps: readonly WalkStepCoverage[]): string[] {
+  return steps
+    .filter(step => !step.optional && step.checks.length === 0)
+    .map(step => `step "${step.title}" has zero assertions — add a check or mark it optional`)
+}

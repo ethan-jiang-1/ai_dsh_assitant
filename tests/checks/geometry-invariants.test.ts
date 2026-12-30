@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_VIEWPORT_MATRIX,
@@ -22,6 +23,7 @@ import {
   parseViewportMatrix,
   parseViewportSize,
   rectsOverlap,
+  walkStepCoverageProblems,
 } from '../../probes/cdp/geometry-invariants.ts'
 import { withPageStyle } from '../../probes/cdp/explore-kit.ts'
 
@@ -64,6 +66,21 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     }, { requireNarrowRail: true })
     expect(res.ok).toBe(true)
     expect(res.violations).toEqual([])
+  })
+
+  it('NEGATIVE CONTROL: a non-optional walk step with zero checks fails instead of printing ok', () => {
+    expect(walkStepCoverageProblems([{ title: 'matter view', optional: false, checks: [] }])).toEqual([
+      'step "matter view" has zero assertions — add a check or mark it optional',
+    ])
+    expect(walkStepCoverageProblems([{ title: 'matter view', optional: true, checks: [] }])).toEqual([])
+    expect(walkStepCoverageProblems([{ title: 'matter view', optional: false, checks: [{ ok: true }] }])).toEqual([])
+  })
+
+  it('wiring: the walk runner enforces the zero-check invariant at closeStep and final report', () => {
+    const walkSource = readFileSync(new URL('../../probes/cdp/webui-ux-walk.ts', import.meta.url), 'utf8')
+    expect(walkSource).toContain('const coverage = walkStepCoverageProblems([step])')
+    expect(walkSource).toContain("record(step, { name: 'step-has-assertions', ok: false, detail: coverage[0] })")
+    expect(walkSource).toContain('for (const problem of walkStepCoverageProblems(steps)) failures.push(problem)')
   })
 
   it('NEGATIVE CONTROL (BUG-210): fails when header title is crushed to <= 24px width', () => {

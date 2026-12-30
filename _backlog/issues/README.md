@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261230-quality-gap-closure](261230-quality-gap-closure.md) | Task | 待落地 | 关闭 D10 门禁假绿并收敛 D11/D13/D15 的测试与 live 证据缺口 |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 

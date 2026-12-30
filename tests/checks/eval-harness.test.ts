@@ -1320,6 +1320,18 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       codePinReachable: true,
       commitsBehindCodePin: 0,
     })).toEqual([])
+    expect(evalPinStalenessProblems({
+      pins,
+      runtimeHeadSha: '1'.repeat(40),
+      codePinReachable: true,
+      commitsBehindCodePin: 1,
+    })).toEqual([])
+    expect(evalPinStalenessProblems({
+      pins,
+      runtimeHeadSha: '1'.repeat(40),
+      codePinReachable: true,
+      commitsBehindCodePin: 2,
+    }).some(p => p.includes('2 commit(s) behind HEAD'))).toBe(true)
 
     const codeStale = evalPinStalenessProblems({
       pins,

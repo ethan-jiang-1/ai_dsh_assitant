@@ -1,6 +1,8 @@
 /**
- * Round-4 R7 inbox / memory-route regressions (BUG-830, BUG-831, BUG-832, BUG-833) on the real
- * cabinet harness (real SessionController / WorkspaceRegistry / ScheduleService / memory facade).
+ * Round-4 R7 inbox / memory-route regressions (BUG-830, BUG-831, BUG-832, BUG-833) on the fast
+ * cabinet harness (real AgentLoop / ToolRuntime / WorkspaceRegistry / ScheduleService / memory
+ * facade; `sessionController` and `sessionQuery` are typed contract stubs). The real-controller
+ * seam is `cabinet-real-controller-seams.spec.ts`, not this fast host-logic layer.
  *
  * BUG-830: two concurrent `POST /api/cabinet.inbox {action:'dispatch'}` requests for the same
  *          arrival both pass the pre-await `status === 'new'` check and dispatch twice.

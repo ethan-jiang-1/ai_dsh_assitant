@@ -1,6 +1,8 @@
 /**
- * Round-4 R7 seat-route regressions (BUG-827, BUG-828, BUG-829) on the real cabinet harness
- * (real SessionController / WorkspaceRegistry / ScheduleService; only the LLM is replayed).
+ * Round-4 R7 seat-route regressions (BUG-827, BUG-828, BUG-829) on the fast cabinet harness
+ * (real AgentLoop / ToolRuntime / WorkspaceRegistry / ScheduleService; `sessionController` and
+ * `sessionQuery` are typed contract stubs; only the LLM is replayed). The real-controller seam is
+ * `cabinet-real-controller-seams.spec.ts`, not this fast host-logic layer.
  *
  * BUG-827: the `rotation_required` gate never clears after a rotation because a freshly rotated
  *          (blank) session still counts as live; and a seat with no `capabilities` gets a 409 on a
