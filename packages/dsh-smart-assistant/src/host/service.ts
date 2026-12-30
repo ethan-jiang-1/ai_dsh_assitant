@@ -392,6 +392,32 @@ export class CabinetHostService extends Service {
   }
 
   /**
+   * Reload `cabinet.yaml` (plus the active pack overlay) from disk after out-of-band edit/repair,
+   * refreshing the in-memory revision so subsequent CAS retries are not stuck (B1-P1-6).
+   * @returns The freshly loaded manifest snapshot.
+   */
+  reloadManifestFromDisk(): CabinetManifest {
+    const loaded = loadEffectiveCabinetManifest(this.dataDir, {
+      dataDir: this.dataDir,
+      dshHome: this.dshHome,
+      userHome: this.userHome,
+      packageDir: this.packageDir,
+    })
+    if (loaded.kind !== 'ok') {
+      const detail = loaded.kind === 'corrupt' ? loaded.reason : loaded.kind
+      throw new Error(`cabinet-host: cannot reload cabinet.yaml (${detail})`)
+    }
+    this.manifest = loaded.value
+    if (loaded.value.deskDir !== undefined) {
+      this.activeDeskDir = resolve(loaded.value.deskDir)
+      this.observability.setDeskDir(this.activeDeskDir)
+    }
+    this.reindexManifestSessions()
+    this.notifySessionBindingChange()
+    return loaded.value
+  }
+
+  /**
    * Drain both tracked disk writes and queued `writeQueue` tasks (including follow-ups queued
    * mid-drain) with a bounded timeout so teardown/HMR cannot hang indefinitely on a stalled RPC.
    * @param options - Optional `maxPasses` (default `20`) and `timeoutMs` (default `10_000`, covering `RELOCATE_CONSOLIDATE_TIMEOUT_MS`).

@@ -7,7 +7,7 @@
  * @module dsh-smart-assistant/host/matter-coordinator
  */
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -309,13 +309,27 @@ export class MatterCoordinator {
    * @param seatId - Specialist seat identifier.
    * @param childSessionId - Spawned subagent session identifier.
    */
-  bindSpecialistChild(matterId: string, seatId: string, childSessionId: string): void {
+  bindSpecialistChild(matterId: string, seatId: string, childSessionId: string, signature?: string): void {
     this.safeMutateMatter('bindSpecialistChild', matterId, (latest) => {
       if (!isActiveMatter(latest)) return undefined
+      // Do not drop the previous child's signature at tentative-bind time: a failed activation is
+      // rolled back to the surviving child, which must still be able to cold-resume (F2=A).
+      let nextSignatures: Record<string, string> = { ...(latest.specialistChildSignatures ?? {}) }
+      if (signature !== undefined) nextSignatures[childSessionId] = signature
+      const nextChildren = { ...(latest.specialistChildren ?? {}), [seatId]: childSessionId }
+      if (Object.keys(nextSignatures).length > 32) {
+        // Keep signatures reachable from current bindings plus the just-bound child; old ones are
+        // only needed for pending rollback and are bounded to prevent unbounded matters.json growth.
+        const referenced = new Set(Object.values(nextChildren))
+        nextSignatures = Object.fromEntries(
+          Object.entries(nextSignatures).filter(([id]) => referenced.has(id) || id === childSessionId),
+        )
+      }
       return {
         ...latest,
         updatedAt: nowIso(),
-        specialistChildren: { ...(latest.specialistChildren ?? {}), [seatId]: childSessionId },
+        specialistChildren: nextChildren,
+        ...(Object.keys(nextSignatures).length > 0 ? { specialistChildSignatures: nextSignatures } : {}),
       }
     })
   }
@@ -335,15 +349,82 @@ export class MatterCoordinator {
     prevChildSessionId: string | undefined,
     dispatchId: string,
   ): void {
-    this.safeMutateMatter('rollbackSpecialistChild', matterId, latest => applyRollbackSpecialistChild(latest, {
-      seatId,
-      childSessionId,
-      prevChildSessionId,
-      dispatchId,
-      hasLiveDeliverables: this.hasLiveDeliverables(latest, latest.deliverableDirs),
-      computeMatterStatus: this.computeMatterStatus,
-      now: nowIso(),
-    }))
+    this.safeMutateMatter('rollbackSpecialistChild', matterId, (latest) => {
+      const applied = applyRollbackSpecialistChild(latest, {
+        seatId,
+        childSessionId,
+        prevChildSessionId,
+        dispatchId,
+        hasLiveDeliverables: this.hasLiveDeliverables(latest, latest.deliverableDirs),
+        computeMatterStatus: this.computeMatterStatus,
+        now: nowIso(),
+      })
+      if (applied === undefined) return undefined
+      const oldSignatures = applied.specialistChildSignatures
+      if (oldSignatures?.[childSessionId] === undefined) return applied
+      const { [childSessionId]: _removed, ...rest } = oldSignatures
+      const { specialistChildSignatures: _all, ...withoutSignatures } = applied
+      return {
+        ...withoutSignatures,
+        ...(Object.keys(rest).length > 0 ? { specialistChildSignatures: rest } : {}),
+      }
+    })
+  }
+
+  /**
+   * Backfill `deskDir` on legacy matter records before a desk relocation so reopen can detect
+   * whether the record still belongs to the old desk (F1=A). Must run under `matters:all`.
+   * @param deskDir - The current (about-to-be-old) clean desk directory.
+   */
+  stampMatterDeskDirs(deskDir: string): void {
+    this.updateMatters((list) => {
+      let changed = false
+      const next: MatterRecord[] = []
+      for (const m of list) {
+        if (m.deskDir !== undefined) {
+          next.push(m)
+          continue
+        }
+        changed = true
+        next.push({ ...m, deskDir })
+      }
+      return changed ? next : undefined
+    })
+  }
+
+  /**
+   * Create a fresh matter root session in the current desk and point the record at it, keeping
+   * the old session id in `previousSessionIds` for session_recall (F1=A transparent migration).
+   * Must run while holding `matters:all`.
+   */
+  private async migrateMatterSessionToCurrentDeskLocked(current: MatterRecord): Promise<MatterRecord> {
+    const host = this.ctx.cabinetHost
+    const ensuredDesk = ensureWorkspaceDirectory(host.deskDir)
+    if (ensuredDesk.kind !== 'ok') throw new Error(describeFailure(ensuredDesk) ?? 'cannot prepare the desk directory')
+    ensureDeskBoundaryMarker(host.deskDir)
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
+    const created = await this.ctx.sessionController.create({ workspaceId: ws.id, agentPreset: 'cabinet-general' })
+    const newSid = String(created.sessionId)
+    try {
+      await this.ctx.sessionController.rename({ sessionId: created.sessionId, title: current.title })
+      const previous = current.previousSessionIds ?? []
+      const updated = this.mutateMatter(current.matterId, (latest) => {
+        const { specialistChildren: _children, specialistChildSignatures: _signatures, ...rest } = latest
+        return {
+          ...rest,
+          sessionId: newSid,
+          deskDir: host.deskDir,
+          previousSessionIds: [...previous, latest.sessionId].slice(-20),
+          updatedAt: nowIso(),
+        }
+      })
+      if (updated === undefined) throw new Error(`Matter "${current.matterId}" disappeared during desk migration`)
+      this.log.info(`migrated matter=${current.matterId} to new desk session=${newSid} (was ${current.sessionId})`)
+      return updated
+    } catch (err) {
+      await this.ctx.workspaceRegistry.archiveSession(created.sessionId, { stopActivity: true }).catch(() => {})
+      throw err
+    }
   }
 
   /**
@@ -926,7 +1007,7 @@ export class MatterCoordinator {
     if (initial === undefined || !isActiveMatter(initial)) return
     this.safeMutateMatter('markMatterPendingQuestion', initial.matterId, (current) => {
       if (!isActiveMatter(current) || current.pendingQuestion === true) return undefined
-      return { ...current, status: 'turned', updatedAt: nowIso(), pendingQuestion: true }
+      return { ...current, status: this.computeMatterStatus(current.matterId, 'turned'), updatedAt: nowIso(), pendingQuestion: true }
     })
   }
 
@@ -1090,6 +1171,7 @@ export class MatterCoordinator {
         ...(initialSummary !== undefined ? { summary: initialSummary } : {}),
         originSessionId: input.originSessionId,
         sessionId: matterSid,
+        deskDir: host.deskDir,
         status: 'active',
         createdAt: now,
         updatedAt: now,
@@ -1209,6 +1291,11 @@ export class MatterCoordinator {
     renameTo?: string,
   ): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
     const host = this.ctx.cabinetHost
+    if (input.signal?.aborted) throw new Error('openMatter aborted before execution.')
+    if (target.deskDir !== undefined && resolve(target.deskDir) !== resolve(host.deskDir)) {
+      target = await this.migrateMatterSessionToCurrentDeskLocked(target)
+    }
+    if (input.signal?.aborted) throw new Error('openMatter aborted before forwarding.')
     const resolved = await this.ctx.sessionController.resolveAgent(SessionId(target.sessionId))
     if ('error' in resolved) {
       throw new CabinetDomainError('CONFLICT', 409, `Existing matter session unavailable (${target.sessionId}): ${resolved.error.message}`)
@@ -1229,20 +1316,28 @@ export class MatterCoordinator {
     const filesBlock = input.contextFiles && input.contextFiles.length > 0
       ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
       : ''
+    const hadPendingTurnSid = this.pendingMatterTurnSids.has(target.sessionId)
     this.pendingMatterTurnSids.add(target.sessionId)
     this.latestMatterReply.delete(target.sessionId)
     const primaryLabel = resolvePrimarySeat(host.getManifest())?.displayName ?? '私人主理人'
-    resolved.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: `【从${primaryLabel}转来的补充要求】\n${cleanBrief}${filesBlock}` }],
-      source: { kind: 'user' },
-    }))
+    try {
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: `【从${primaryLabel}转来的补充要求】\n${cleanBrief}${filesBlock}` }],
+        source: { kind: 'user' },
+      }))
+    } catch (err) {
+      if (!hadPendingTurnSid) this.pendingMatterTurnSids.delete(target.sessionId)
+      throw err
+    }
     const updated = this.mutateMatter(target.matterId, (latestExisting) => {
       if (!isActiveMatter(latestExisting)) return undefined
       const nextSummary = summarizeMatterReply(cleanBrief) ?? latestExisting.summary
       return {
         ...latestExisting,
         title: nextTitle,
-        status: latestExisting.status === 'delivered' ? 'active' : latestExisting.status,
+        status: latestExisting.status === 'delivered' || latestExisting.status === 'turned' || latestExisting.status === 'pending_confirm'
+          ? 'active'
+          : latestExisting.status,
         ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
         updatedAt: nowIso(),
       }
@@ -1311,10 +1406,15 @@ export class MatterCoordinator {
 
   private async reopenMatterLocked(matterId: string, opts?: { readonly skipWorkspaceUnarchive?: boolean }): Promise<MatterRecord> {
     const host = this.ctx.cabinetHost
-    const current = this.resolveMatterWithDiskFallback(matterId)
+    let current = this.resolveMatterWithDiskFallback(matterId)
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
     if (isActiveMatter(current)) return current
-    if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.get('workspaceRegistry')?.unarchiveSession === 'function') {
+    const deskMismatch = current.deskDir !== undefined && resolve(current.deskDir) !== resolve(host.deskDir)
+    if (deskMismatch) {
+      // F1=A: the old desk/workspace may have been pruned after relocation. Create a fresh
+      // session under the new desk and keep the old session id only as recall history.
+      current = await this.migrateMatterSessionToCurrentDeskLocked(current)
+    } else if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.get('workspaceRegistry')?.unarchiveSession === 'function') {
       // BUG-1104: never swallow the native unarchive failure — committing a non-archived matter
       // while the workspace still lists the session archived makes the next state GET re-archive it.
       await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId))

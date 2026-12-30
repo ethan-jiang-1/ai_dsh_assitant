@@ -157,6 +157,11 @@ export async function handleDispatch(roster: CabinetRosterService, request: Requ
   }
   const shapeErr = checkOptionalFields(body, { strings: ['dispatchId', 'action'] })
   if (shapeErr !== undefined) return shapeErr
+  if (body.action === 'rehydrate') {
+    const res = roster.rehydrateDispatches()
+    if (!res.ok) return routeErr(res.error, 409, 'dispatches_persist_failed')
+    return typedJsonRes<DispatchRouteSuccessResponse>({ ok: true, activeDispatches: roster.getActiveDispatches() })
+  }
   const dispatchId = typeof body.dispatchId === 'string' ? body.dispatchId.trim() : ''
   if (dispatchId === '' || body.action !== 'dismiss') {
     return routeErr('dispatchId and action="dismiss" are required.', 400, 'missing_required')

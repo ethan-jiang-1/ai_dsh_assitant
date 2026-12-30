@@ -5,6 +5,7 @@
  *
  * @module dsh-smart-assistant/host/seat-lifecycle
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -65,6 +66,7 @@ function readLiveToolNames(ctx: Context): readonly string[] {
   if (typeof tools?.getAll !== 'function') return []
   return tools.getAll().map(schema => schema.name)
 }
+
 
 function formatErr(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -162,9 +164,12 @@ export interface SeatLifecycleDeps {
   readonly log: SubsystemLogger
   readonly brainHooks: BrainHooksHandle | undefined
   readonly isAgentBusy: (sessionId: string) => { readonly busy: boolean; readonly reason?: string }
+  readonly openDispatchBusy: (seatId: string) => { readonly busy: boolean; readonly reason?: string }
+  readonly hasOpenDispatches: () => boolean
   readonly syncDispatchTools: (skipPresetSessionId?: string) => void
   readonly syncRoutineSchedules: () => Promise<ReadonlyMap<string, string>>
   readonly reconcileActiveMatters: () => number
+  readonly stampMatterDeskDirs: (deskDir: string) => void
   readonly rebindInboxWatcher: (deskDir: string) => void
   readonly syncSeatEffort: (seatId: string) => Promise<void>
   readonly syncSeatPresetOrRotate: (seatId: string) => Promise<{ readonly rotated: boolean; readonly outcome?: SeatRotationOutcome }>
@@ -175,9 +180,12 @@ export class SeatLifecycleCoordinator {
   private readonly log: SubsystemLogger
   private readonly brainHooks: BrainHooksHandle | undefined
   private readonly isAgentBusy: (sessionId: string) => { readonly busy: boolean; readonly reason?: string }
+  private readonly openDispatchBusy: (seatId: string) => { readonly busy: boolean; readonly reason?: string }
+  private readonly hasOpenDispatches: () => boolean
   private readonly syncDispatchTools: (skipPresetSessionId?: string) => void
   private readonly syncRoutineSchedules: () => Promise<ReadonlyMap<string, string>>
   private readonly reconcileActiveMatters: () => number
+  private readonly stampMatterDeskDirs: (deskDir: string) => void
   private readonly rebindInboxWatcher: (deskDir: string) => void
   private readonly syncSeatEffort: (seatId: string) => Promise<void>
   private readonly syncSeatPresetOrRotateDep: (
@@ -185,7 +193,9 @@ export class SeatLifecycleCoordinator {
   ) => Promise<{ readonly rotated: boolean; readonly outcome?: SeatRotationOutcome }>
 
   private readonly rotatingSeats = new Set<string>()
+  private readonly rotationReservations = new Set<string>()
   private readonly ensuringSeats = new Map<string, Promise<string>>()
+  private readonly manifestLockContext = new AsyncLocalStorage<boolean>()
   private reconcileInFlight: Promise<void> | undefined
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
   private lastReconcileError: string | undefined
@@ -196,9 +206,12 @@ export class SeatLifecycleCoordinator {
     this.log = deps.log
     this.brainHooks = deps.brainHooks
     this.isAgentBusy = deps.isAgentBusy
+    this.openDispatchBusy = deps.openDispatchBusy
+    this.hasOpenDispatches = deps.hasOpenDispatches
     this.syncDispatchTools = deps.syncDispatchTools
     this.syncRoutineSchedules = deps.syncRoutineSchedules
     this.reconcileActiveMatters = deps.reconcileActiveMatters
+    this.stampMatterDeskDirs = deps.stampMatterDeskDirs
     this.rebindInboxWatcher = deps.rebindInboxWatcher
     this.syncSeatEffort = deps.syncSeatEffort
     this.syncSeatPresetOrRotateDep = deps.syncSeatPresetOrRotate
@@ -206,7 +219,27 @@ export class SeatLifecycleCoordinator {
 
   dispose(): void {
     this.rotatingSeats.clear()
+    this.rotationReservations.clear()
     this.ensuringSeats.clear()
+  }
+
+  /** Best-effort manifest reload after CAS conflict; failure must not skip rollback/cleanup. */
+  private reloadManifestQuietly(host: CabinetHostService): void {
+    try {
+      host.reloadManifestFromDisk()
+    } catch (err) {
+      this.log.warn(`manifest reload failed after CAS conflict: ${formatErr(err)}`)
+    }
+  }
+
+  /** Whether a relocation is in flight (method keeps TS from narrowing the mutable field across awaits). */
+  private isRelocating(): boolean {
+    return this.relocateInFlight !== undefined
+  }
+
+  /** Run a critical section under the global `'manifest:all'` lock, reentrant in the same async context. */
+  private async withManifestLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.ctx.cabinetHost.writeQueue.run('manifest:all', () => this.manifestLockContext.run(true, fn))
   }
 
   getReconcileError(): string | undefined {
@@ -223,8 +256,15 @@ export class SeatLifecycleCoordinator {
 
   isSeatBusy(seatId: string): { readonly busy: boolean; readonly reason?: string } {
     const seat = this.ctx.cabinetHost.getSeatById(seatId)
-    if (seat?.currentSessionId === undefined) return { busy: false }
-    return this.isAgentBusy(seat.currentSessionId)
+    if (seat?.currentSessionId !== undefined) {
+      const agentBusy = this.isAgentBusy(seat.currentSessionId)
+      if (agentBusy.busy) return agentBusy
+    }
+    // Lazy seats have no root session: their in-flight work lives in bound dispatch child
+    // sessions. Count queued/running/waiting dispatches as seat busy too (B1-P0-3).
+    const dispatchBusy = this.openDispatchBusy(seatId)
+    if (dispatchBusy.busy) return dispatchBusy
+    return { busy: false }
   }
 
   private rollbackSeatArtifacts(host: CabinetHostService, seatId: string, snapshot: SeatArtifactSnapshot): void {
@@ -243,7 +283,10 @@ export class SeatLifecycleCoordinator {
         host.commitManifest(nextManifest, current.revision)
         return
       } catch (err) {
-        if (err instanceof RevisionConflictError && attempt + 1 < 4) continue
+        if (err instanceof RevisionConflictError && attempt + 1 < 4) {
+          this.reloadManifestQuietly(host)
+          continue
+        }
         this.log.error(`new seat manifest rollback failed for seat=${newSeatId} rev=${current.revision}: ${formatErr(err)}`)
         return
       }
@@ -271,7 +314,10 @@ export class SeatLifecycleCoordinator {
       host.commitManifest(candidateManifest, expectedRevision)
     } catch (err) {
       this.rollbackSeatArtifacts(host, newSeat.id, snapshot)
-      if (err instanceof RevisionConflictError) throw err
+      if (err instanceof RevisionConflictError) {
+        this.reloadManifestQuietly(host)
+        throw err
+      }
       throw new CabinetDomainError('INTERNAL', 500, formatErr(err))
     }
     if (updatedPrimary !== undefined) {
@@ -284,7 +330,7 @@ export class SeatLifecycleCoordinator {
       }
     }
     host.refreshSeatSnapshot(undefined, `Added advisor seat "${newSeat.displayName}" (${newSeat.id})`)
-    await this.reconcileSeats()
+    await this.reconcileSeatsLocked()
     if (postSyncEffort) {
       this.syncDispatchTools()
       await this.syncSeatEffort(newSeat.id)
@@ -310,7 +356,10 @@ export class SeatLifecycleCoordinator {
       try {
         host.commitManifest(plan.nextManifest, current.revision)
       } catch (err) {
-        if (err instanceof RevisionConflictError && attempt + 1 < 4) continue
+        if (err instanceof RevisionConflictError && attempt + 1 < 4) {
+          this.reloadManifestQuietly(host)
+          continue
+        }
         this.log.error(`preset rollback failed for seat=${seatId} rev=${current.revision}: ${formatErr(err)}`)
         return false
       }
@@ -347,7 +396,7 @@ export class SeatLifecycleCoordinator {
 
   async createSeat(input: CreateSeatInput): Promise<SeatMutationResult> {
     const host = this.ctx.cabinetHost
-    return host.writeQueue.run('manifest:all', async () => {
+    return this.withManifestLock(async () => {
       const manifest = host.getManifest()
       const plan = planCreateSeatTransaction(manifest, input, {
         boundaries: { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir },
@@ -361,7 +410,7 @@ export class SeatLifecycleCoordinator {
 
   async cloneSeat(input: CloneSeatInput): Promise<SeatMutationResult> {
     const host = this.ctx.cabinetHost
-    return host.writeQueue.run('manifest:all', async () => {
+    return this.withManifestLock(async () => {
       const manifest = host.getManifest()
       const validated = validateCloneSeatInput(manifest, input)
       if (!validated.ok) throwSeatKernelFailure(validated)
@@ -383,7 +432,7 @@ export class SeatLifecycleCoordinator {
 
   async toggleSeatDisabled(input: ToggleSeatDisabledInput): Promise<SeatUpdateResult> {
     const host = this.ctx.cabinetHost
-    return host.writeQueue.run('manifest:all', async () => {
+    return this.withManifestLock(async () => {
       const manifest = host.getManifest()
       const plan = planToggleSeatDisabledTransaction(manifest, {
         seatId: input.seatId,
@@ -397,7 +446,7 @@ export class SeatLifecycleCoordinator {
 
   async updateSeat(input: UpdateSeatInput): Promise<SeatUpdateResult> {
     const host = this.ctx.cabinetHost
-    return host.writeQueue.run('manifest:all', async () => {
+    return this.withManifestLock(async () => {
       const manifest = host.getManifest()
       const seatCtx = {
         boundaries: { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir },
@@ -405,8 +454,8 @@ export class SeatLifecycleCoordinator {
       }
       const needsBlankCheck = doesSeatUpdateRequireBlankSession(manifest, input, seatCtx)
       const existingSid = host.getSeatById(input.seatId.trim())?.currentSessionId
-      const isBlankSession = needsBlankCheck && existingSid !== undefined
-        ? await blankSeatSession(this.ctx, existingSid)
+      const isBlankSession = needsBlankCheck
+        ? (existingSid === undefined ? true : await blankSeatSession(this.ctx, existingSid))
         : undefined
       const plan = planUpdateSeatTransaction(manifest, input, {
         ...seatCtx,
@@ -424,7 +473,12 @@ export class SeatLifecycleCoordinator {
     expectedRevision: number,
   ): Promise<SeatUpdateResult> {
     const { seatId, existing, updated, candidateManifest, convergedAway, archivedDisabledSid } = plan
-    host.commitManifest(candidateManifest, expectedRevision)
+    try {
+      host.commitManifest(candidateManifest, expectedRevision)
+    } catch (err) {
+      if (err instanceof RevisionConflictError) this.reloadManifestQuietly(host)
+      throw err
+    }
     try {
       syncSeatYamlIfTracked(host.dataDir, updated)
     } catch (err) {
@@ -468,7 +522,7 @@ export class SeatLifecycleCoordinator {
       }
     }
     if (plan.needsReconcile) {
-      await this.reconcileSeats()
+      await this.reconcileSeatsLocked()
     }
     if (plan.needsScheduleSyncAfterToggle) {
       await this.syncRoutineSchedules().catch((err: unknown) => {
@@ -492,6 +546,11 @@ export class SeatLifecycleCoordinator {
    * - Leaves non-primary specialist seats lazy until first `cabinet_ask` or `ensureSeatSession()`.
    */
   async reconcileSeats(): Promise<void> {
+    if (this.manifestLockContext.getStore() === true) return this.reconcileSeatsLocked()
+    return this.withManifestLock(() => this.reconcileSeatsLocked())
+  }
+
+  private async reconcileSeatsLocked(): Promise<void> {
     if (this.reconcileInFlight !== undefined) return this.reconcileInFlight
     const run = this.runReconcileSeats().finally(() => {
       if (this.reconcileInFlight === run) this.reconcileInFlight = undefined
@@ -578,7 +637,10 @@ export class SeatLifecycleCoordinator {
           manifest = host.commitManifest({ ...manifest, deskDir: host.deskDir, seats }, manifest.revision)
           break
         } catch (err) {
-          if (err instanceof RevisionConflictError && attempt < 3) continue
+          if (err instanceof RevisionConflictError && attempt < 3) {
+            this.reloadManifestQuietly(host)
+            continue
+          }
           for (const orphanSid of createdBindings.values()) {
             await this.ctx.workspaceRegistry.archiveSession(SessionId(orphanSid), { stopActivity: true }).catch((archErr: unknown) => {
               this.log.warn(`reconcileSeats orphan cleanup failed (${orphanSid}): ${archErr instanceof Error ? archErr.message : String(archErr)}`)
@@ -636,11 +698,16 @@ export class SeatLifecycleCoordinator {
       if (this.ensuringSeats.get(seatId) === run) this.ensuringSeats.delete(seatId)
     })
     this.ensuringSeats.set(seatId, run)
+    // HMR teardown must wait for an in-flight lazy wake even though it is not queued on manifest:all.
+    this.ctx.cabinetHost.trackDiskWrite(run.then(() => undefined, () => undefined))
     return run
   }
 
   private async runEnsureSeatSession(seatId: string): Promise<string> {
     const host = this.ctx.cabinetHost
+    if (this.isRelocating()) {
+      throw new Error('工作台搬家正在进行中，请等待本次搬家完成后再唤醒席位。')
+    }
     const initial = host.getSeatById(seatId)
     if (initial === undefined || initial.disabled === true) {
       throw new Error(`Unknown or disabled seat "${seatId}".`)
@@ -671,6 +738,10 @@ export class SeatLifecycleCoordinator {
       await this.ctx.workspaceRegistry.pinSession(created.sessionId)
     }
     const sid = String(created.sessionId)
+    if (this.isRelocating()) {
+      await this.ctx.workspaceRegistry.archiveSession(created.sessionId, { stopActivity: true }).catch(() => {})
+      throw new Error('工作台搬家正在进行中，本次席位唤醒已取消，请在搬家完成后重试。')
+    }
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const latest = host.getManifest()
@@ -690,7 +761,10 @@ export class SeatLifecycleCoordinator {
         host.commitManifest({ ...latest, deskDir: host.deskDir, seats: nextSeats }, latest.revision)
         break
       } catch (err) {
-        if (err instanceof RevisionConflictError && attempt + 1 < 4) continue
+        if (err instanceof RevisionConflictError && attempt + 1 < 4) {
+          this.reloadManifestQuietly(host)
+          continue
+        }
         await this.ctx.workspaceRegistry.archiveSession(created.sessionId).catch(() => {})
         throw err
       }
@@ -739,6 +813,13 @@ export class SeatLifecycleCoordinator {
 
   /** Align a bound seat's native session with its updated `preset` (in-place if blank, else 6-step rotate). */
   async syncSeatPresetOrRotate(seatId: string): Promise<{ readonly rotated: boolean; readonly outcome?: SeatRotationOutcome }> {
+    if (this.manifestLockContext.getStore() === true) return this.syncSeatPresetOrRotateLocked(seatId)
+    return this.withManifestLock(() => this.syncSeatPresetOrRotateLocked(seatId))
+  }
+
+  private async syncSeatPresetOrRotateLocked(
+    seatId: string,
+  ): Promise<{ readonly rotated: boolean; readonly outcome?: SeatRotationOutcome }> {
     const host = this.ctx.cabinetHost
     const seat = host.getSeatById(seatId)
     if (seat === undefined || seat.disabled === true || seat.currentSessionId === undefined) {
@@ -777,6 +858,7 @@ export class SeatLifecycleCoordinator {
     const hooks = this.brainHooks
     return {
       readManifest: () => host.getManifest(),
+      reloadManifest: () => { this.reloadManifestQuietly(host) },
       ensureWorkspace: async (dir) => {
         const ws = await this.ctx.workspaceRegistry.create(dir, '私人幕僚台')
         const id = String(ws.id)
@@ -848,6 +930,21 @@ export class SeatLifecycleCoordinator {
 
   /** Rotate one seat onto a fresh native root session (or relocate it to a new clean deskDir). */
   async rotateSeat(seatId: string, targetDeskDir?: string): Promise<SeatRotationOutcome> {
+    if (this.rotatingSeats.has(seatId) || this.rotationReservations.has(seatId)) {
+      throw new Error('该席位正在开启新篇章，请等待当前轮转完成。')
+    }
+    // Reserve synchronously before the manifest queue so two same-tick rotate requests cannot
+    // both pass the pre-check and then rotate twice sequentially (B1-P1-2 regression).
+    this.rotationReservations.add(seatId)
+    try {
+      if (this.manifestLockContext.getStore() === true) return await this.rotateSeatLocked(seatId, targetDeskDir)
+      return await this.withManifestLock(() => this.rotateSeatLocked(seatId, targetDeskDir))
+    } finally {
+      this.rotationReservations.delete(seatId)
+    }
+  }
+
+  private async rotateSeatLocked(seatId: string, targetDeskDir?: string): Promise<SeatRotationOutcome> {
     if (this.rotatingSeats.has(seatId)) {
       throw new Error('该席位正在开启新篇章，请等待当前轮转完成。')
     }
@@ -937,11 +1034,26 @@ export class SeatLifecycleCoordinator {
     if (this.rotatingSeats.size > 0) {
       throw new Error('有席位正在开启新篇章，请等待轮转完成后再搬家。')
     }
-    const run = this.runRelocateDeskDir(newDeskDir).finally(() => {
-      if (this.relocateInFlight === run) this.relocateInFlight = undefined
+    if (this.ensuringSeats.size > 0) {
+      throw new Error('有席位正在唤醒中，请等待该席位就绪后再搬家。')
+    }
+    const host = this.ctx.cabinetHost
+    const run = host.writeQueue
+      .run('manifest:all', () => {
+        if (this.rotatingSeats.size > 0) throw new Error('有席位正在开启新篇章，请等待轮转完成后再搬家。')
+        if (this.ensuringSeats.size > 0) throw new Error('有席位正在唤醒中，请等待该席位就绪后再搬家。')
+        this.relocateInFlight = run
+        return host.writeQueue.run('matters:all', () => this.runRelocateDeskDir(newDeskDir))
+      })
+      .finally(() => {
+        if (this.relocateInFlight === run) this.relocateInFlight = undefined
+      })
+    const outcomes = await run
+    // Run routine reconciliation after releasing the manifest lock: it may lazily wake seats.
+    await this.syncRoutineSchedules().catch((err: unknown) => {
+      this.log.warn(`syncRoutineSchedules failed after relocateDeskDir: ${err instanceof Error ? err.message : String(err)}`)
     })
-    this.relocateInFlight = run
-    return run
+    return outcomes
   }
 
   private async runRelocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
@@ -970,6 +1082,16 @@ export class SeatLifecycleCoordinator {
     if (liveMatters.length > 0) {
       throw new Error(`还有 ${liveMatters.length} 件在办事项仍绑定当前工作台（${liveMatters.map(m => m.title).slice(0, 3).join('、')}）。请先办完归档或等待完成后再搬家。`)
     }
+    if (this.hasOpenDispatches()) {
+      throw new Error('还有在途派单子代理正在执行，请等待所有派单结算后再搬家工作台。')
+    }
+    for (const agent of this.ctx.agents.list()) {
+      if (host.classifySessionRole(agent) !== 'primary-topic') continue
+      const topicBusy = this.isAgentBusy(String(agent.id))
+      if (topicBusy.busy) {
+        throw new Error(`当前工作台仍有活跃主题会话（${topicBusy.reason ?? 'busy'}），请等待该会话完成后再搬家工作台。`)
+      }
+    }
     try {
       this.reconcileActiveMatters()
     } catch (err) {
@@ -978,12 +1100,13 @@ export class SeatLifecycleCoordinator {
 
     for (const seat of host.getManifest().seats) {
       if (seat.disabled === true || seat.currentSessionId === undefined) continue
-      const busy = this.isAgentBusy(seat.currentSessionId)
+      const busy = this.isSeatBusy(seat.id)
       if (busy.busy) {
         throw new Error(`席位「${seat.displayName}」正在执行任务或等待审批，请完成后再搬家工作台。`)
       }
     }
 
+    this.stampMatterDeskDirs(host.deskDir)
     ensureWorkspaceDirectory(canonicalPath)
     this.lastDeskMigration = this.migrateDeskContents(host.deskDir, canonicalPath)
     ensureDeskBoundaryMarker(canonicalPath)
@@ -1022,9 +1145,6 @@ export class SeatLifecycleCoordinator {
         detail: `${canonicalPath} (seats=${outcomes.length})`,
       })
     }
-    await this.syncRoutineSchedules().catch((err: unknown) => {
-      this.log.warn(`syncRoutineSchedules failed after relocateDeskDir: ${err instanceof Error ? err.message : String(err)}`)
-    })
     return outcomes
   }
 }

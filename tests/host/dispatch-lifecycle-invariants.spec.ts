@@ -171,6 +171,65 @@ describe('dispatch lifecycle invariants', () => {
     expect(settled.replyPreview).toContain('D2 real answer')
   }, 30_000)
 
+  it('settles the running wait:true owner even when a queued sibling exists behind it (B1-P0-1)', async () => {
+    const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 5, rootFallback: true })
+    const manifest = env.host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true)!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const primaryAgent = await env.harness.createAgent({
+      sessionId: 'dli-deadlock-topic',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const extSid = await env.roster.ensureSeatSession(extSeat.id)
+    const extAgent = env.ctx.agents.get(SessionId(extSid))!
+
+    const pending = executeSingleTool(env.ctx, {
+      callId: ToolCallId('ask-deadlock-1'),
+      name: 'cabinet_ask',
+      arguments: { to: extSeat.id, title: 'Owner wait', brief: 'Owner wait', wait: true },
+      agent: primaryAgent,
+      signal: new AbortController().signal,
+    })
+    await vi.waitFor(() => {
+      expect(env.roster.getDispatches().some(d => d.title === 'Owner wait')).toBe(true)
+    }, { timeout: 2_000 })
+    const owner = env.roster.getDispatches().find(d => d.title === 'Owner wait')!
+    emitWithSeq(env.ctx, extAgent.session, 'user/message', {
+      source: { kind: 'cabinet-consult', form: 'relay', dispatchId: owner.dispatchId, fromSeatId: primarySeat.id },
+      content: [],
+    })
+    emitWithSeq(env.ctx, extAgent.session, 'turn/start', { turn: 1 })
+
+    // A second dispatch from another Matter/session is queued behind the running owner; it must
+    // not mask the owner's own turn/end.
+    const secondAgent = await env.harness.createAgent({
+      sessionId: 'dli-deadlock-topic-2',
+      cwd: env.deskDir,
+      presetId: 'cabinet-general',
+    })
+    const queued = await executeSingleTool(env.ctx, {
+      callId: ToolCallId('ask-deadlock-2'),
+      name: 'cabinet_ask',
+      arguments: { to: extSeat.id, title: 'Queued sibling', brief: 'Queued sibling', wait: false },
+      agent: secondAgent,
+      signal: new AbortController().signal,
+    })
+    expect((queued.value as { status: string }).status).toBe('dispatched')
+    expect(env.roster.getDispatches().find(d => d.title === 'Queued sibling')?.status).toBe('queued')
+
+    emitWithSeq(env.ctx, extAgent.session, 'assistant/message', syntheticAssistantPayload('owner answer', 1, 1))
+    emitWithSeq(env.ctx, extAgent.session, 'turn/end', { turn: 1 })
+
+    const outcome = await pending
+    const value = outcome.value as { status: string; reply?: string }
+    expect(value.status).toBe('completed')
+    expect(value.reply).toContain('owner answer')
+    const settledOwner = env.roster.getDispatches().find(d => d.dispatchId === owner.dispatchId)!
+    expect(settledOwner.status).toBe('done')
+    expect(settledOwner.replyPreview).toBeDefined()
+  }, 30_000)
+
   it('keeps a root-fallback wait:true dispatch live after the inline wait times out', async () => {
     const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 5, rootFallback: true })
     const manifest = env.host.getManifest()

@@ -98,6 +98,8 @@ export class CabinetRosterService extends Service {
   private readonly log: SubsystemLogger
   private readonly inboxLog: SubsystemLogger
 
+  private disposed = false
+
   private readonly routines: RoutineCoordinator
   private readonly seats: SeatLifecycleCoordinator
   private readonly matters: MatterCoordinator
@@ -126,9 +128,12 @@ export class CabinetRosterService extends Service {
       log: this.log,
       brainHooks: this.brainHooks,
       isAgentBusy: sid => this.isAgentBusy(sid),
+      openDispatchBusy: seatId => this.dispatches.hasOpenDispatchForSeat(seatId),
+      hasOpenDispatches: () => this.dispatches.hasAnyOpenDispatch(),
       syncDispatchTools: (skipSid) =>{  this.syncDispatchTools(skipSid) },
       syncRoutineSchedules: () => this.routines.syncRoutineSchedules(),
       reconcileActiveMatters: () => this.matters.reconcileActiveMatters(),
+      stampMatterDeskDirs: (deskDir) =>{  this.matters.stampMatterDeskDirs(deskDir) },
       rebindInboxWatcher: (deskDir) =>{  this.inboxWatcher.rebind(deskDir) },
       syncSeatEffort: seatId => this.syncSeatEffort(seatId),
       syncSeatPresetOrRotate: seatId => this.syncSeatPresetOrRotate(seatId),
@@ -168,8 +173,8 @@ export class CabinetRosterService extends Service {
       ensureSeatSession: seatId => this.seats.ensureSeatSession(seatId),
       observedDeliverableDirs: sid => this.matters.observedDeliverableDirs(sid),
       syncMatterFromDispatch: (record, reply) =>{  this.matters.syncMatterFromDispatch(record, reply) },
-      bindMatterSpecialistChild: (matterId, seatId, childSessionId) => {
-        this.matters.bindSpecialistChild(matterId, seatId, childSessionId)
+      bindMatterSpecialistChild: (matterId, seatId, childSessionId, signature) => {
+        this.matters.bindSpecialistChild(matterId, seatId, childSessionId, signature)
       },
       rollbackMatterSpecialistChild: (matterId, seatId, childSessionId, prevChildSessionId, dispatchId) => {
         this.matters.rollbackSpecialistChild(matterId, seatId, childSessionId, prevChildSessionId, dispatchId)
@@ -348,9 +353,9 @@ export class CabinetRosterService extends Service {
       this.pendingInteractions.delete(sid)
       this.activeTurnSource.delete(sid)
       this.matters.onSessionDisposed(sid)
-      this.dispatches.onSessionDisposed(sid)
     })
     ctx.effect(() => async () => {
+      this.disposed = true
       this.inboxWatcher.dispose()
       for (const dispose of this.dispatchDisposers.values()) dispose()
       this.dispatchDisposers.clear()
@@ -418,6 +423,14 @@ export class CabinetRosterService extends Service {
    */
   getDispatchesError(): string | undefined {
     return this.dispatches.getDispatchesError()
+  }
+
+  /**
+   * Reload `shared/dispatches.json` from disk after an out-of-band repair.
+   * @returns Reload count on success, or a descriptive error for corrupt/escaped/unreadable ledgers.
+   */
+  rehydrateDispatches(): { readonly ok: true; readonly count: number } | { readonly ok: false; readonly error: string } {
+    return this.dispatches.rehydrateDispatches()
   }
 
   /**
@@ -872,6 +885,7 @@ export class CabinetRosterService extends Service {
    * @param skipPresetSessionId - Optional session ID exempted from preset enforcement during live rotation.
    */
   syncDispatchTools(skipPresetSessionId?: string): void {
+    if (this.disposed) return
     const host = this.ctx.cabinetHost
     for (const agent of this.ctx.agents.list()) {
       const sid = String(agent.id)
@@ -903,6 +917,7 @@ export class CabinetRosterService extends Service {
   }
 
   private bindDispatchTool(agent: Agent): void {
+    if (this.disposed) return
     const sid = String(agent.id)
     if (this.dispatchDisposers.has(sid)) return
     if (agent.session.header.origin === 'subagent') return
@@ -914,6 +929,7 @@ export class CabinetRosterService extends Service {
   }
 
   private bindOpenMatterTool(agent: Agent): void {
+    if (this.disposed) return
     const host: CabinetHostService = this.ctx.cabinetHost
     const sid = String(agent.id)
     if (this.openMatterDisposers.has(sid)) return

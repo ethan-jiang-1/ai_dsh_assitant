@@ -337,6 +337,12 @@ export interface MatterRecord {
   readonly pendingItems?: readonly MatterPendingItem[]
   /** Maps specialist `seatId -> childSessionId` for same-matter continuable subagent reuse. */
   readonly specialistChildren?: Readonly<Record<string, string>>
+  /** Persisted BUG-889 preset/clearance/capability signatures keyed by specialist child session ID. */
+  readonly specialistChildSignatures?: Readonly<Record<string, string>>
+  /** Clean desk directory where this matter session was created (drives post-relocation migration, F1=A). */
+  readonly deskDir?: string
+  /** Prior matter root session IDs kept for session_recall after a desk-relocation migration. */
+  readonly previousSessionIds?: readonly string[]
   /** Last assistant reply time in the matter thread (drives the Lobby unread badge, BUG-097). */
   readonly lastReplyAt?: string
   /** Last time the principal viewed this matter thread (`lastReplyAt > lastSeenAt` = unread). */

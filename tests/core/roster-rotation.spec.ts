@@ -106,3 +106,39 @@ describe('Round-4 R6 roster: retarget false fallback (BUG-819)', () => {
     expect(outcome.deletedOldScheduleCount).toBe(0)
   })
 })
+
+describe('Wave 2 B1-P1-2: rotation Step 4 re-validates disabled / preset', () => {
+  it('aborts the commit when the seat is disabled during rotation and rolls back the new session', async () => {
+    const recorder: Recorder = { created: [], deleted: [], archived: [] }
+    const disabledManifest: CabinetManifest = { ...manifest, seats: [{ ...seat, disabled: true }] }
+    let reads = 0
+    await expect(executeSeatRotation(
+      portsWith(recorder, {
+        readManifest: () => {
+          reads += 1
+          return reads === 1 ? manifest : disabledManifest
+        },
+      }),
+      { manifest, seatId: 'advisor', targetDeskDir: '/desk' },
+    )).rejects.toThrow(/disabled or retiered/)
+    expect(recorder.archived).toContain('sess-new')
+    expect(recorder.archived).not.toContain('sess-old')
+  })
+
+  it('aborts the commit when the seat preset changed during rotation', async () => {
+    const recorder: Recorder = { created: [], deleted: [], archived: [] }
+    const retieredManifest: CabinetManifest = { ...manifest, seats: [{ ...seat, preset: 'cabinet-sealed', clearance: 'confidential' }] }
+    let reads = 0
+    await expect(executeSeatRotation(
+      portsWith(recorder, {
+        readManifest: () => {
+          reads += 1
+          return reads === 1 ? manifest : retieredManifest
+        },
+      }),
+      { manifest, seatId: 'advisor', targetDeskDir: '/desk' },
+    )).rejects.toThrow(/disabled or retiered/)
+    expect(recorder.archived).toContain('sess-new')
+    expect(recorder.archived).not.toContain('sess-old')
+  })
+})

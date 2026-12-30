@@ -50,6 +50,7 @@ export {
   planSettlementFlushPreCheck,
   rehydrateDispatchKernelState,
   settleDispatchInKernel,
+  TERMINAL_DISPATCH_STATUSES,
   transitionDispatchApprovalDecided,
   transitionDispatchResumeAfterInteraction,
   transitionDispatchWaitingApproval,

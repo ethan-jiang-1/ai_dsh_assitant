@@ -776,10 +776,9 @@ export interface InboxRouteSuccessByAction {
 export type InboxRouteSuccessResponse = InboxRouteSuccessByAction[InboxRouteRequest['action']]
 
 // 12. POST /api/cabinet.dispatch
-export interface DispatchRouteRequest {
-  readonly dispatchId: string
-  readonly action: 'dismiss'
-}
+export type DispatchRouteRequest =
+  | { readonly dispatchId: string; readonly action: 'dismiss' }
+  | { readonly action: 'rehydrate' }
 
 export interface DispatchRouteSuccessResponse {
   readonly ok: true

@@ -576,4 +576,84 @@ describe('SeatLifecycleCoordinator transactional CRUD (S-C2c)', () => {
       sc.list = origList
     }
   }, 30_000)
+
+  it('merges an external dispatches repair on CAS conflict without swallowing in-memory changes and supports rehydrate route (B1-P1-6)', async () => {
+    const seed = {
+      dispatchId: 'dsp-merge-a',
+      fromSeatId: 'chief',
+      fromSessionId: 'sess-chief',
+      toSeatId: 'research',
+      toDisplayName: '研究专席',
+      title: 'Merge A',
+      status: 'done',
+      queuedAt: '2026-12-28T00:00:00.000Z',
+    }
+    const h = await createRealCabinetHarness({
+      reconcileRoster: true,
+      seedCabinetFiles: { 'dispatches.json': JSON.stringify([seed]) },
+    })
+    harnesses.push(h)
+    const external = {
+      dispatchId: 'dsp-merge-external',
+      fromSeatId: 'chief',
+      fromSessionId: 'sess-chief',
+      toSeatId: 'research',
+      toDisplayName: '研究专席',
+      title: 'External repair',
+      status: 'done',
+      queuedAt: '2026-12-28T00:01:00.000Z',
+    }
+    const dispatchesPath = join(h.dataDir, 'dispatches.json')
+    writeFileSync(dispatchesPath, JSON.stringify([seed, external]), 'utf8')
+
+    // dismissDispatch triggers persist against a stale hash: the bounded merge must adopt the
+    // external record, keep this process's deletion of dsp-merge-a, and clear the sticky error.
+    expect(h.roster!.dismissDispatch('dsp-merge-a')).toBe(true)
+    expect(h.roster!.getDispatchesError()).toBeUndefined()
+    const onDisk = JSON.parse(readFileSync(dispatchesPath, 'utf8')) as Array<{ dispatchId: string }>
+    expect(onDisk.map(d => d.dispatchId)).toEqual(['dsp-merge-external'])
+    expect(h.roster!.getDispatches().map(d => d.dispatchId)).toContain('dsp-merge-external')
+
+    // Repair after corruption becomes reachable through the explicit rehydrate action.
+    writeFileSync(dispatchesPath, '{ corrupt', 'utf8')
+    expect(() => h.roster!.dismissDispatch('dsp-merge-external')).toThrow()
+    expect(h.roster!.getDispatchesError()).toBeDefined()
+    const repaired = [{ ...external, dispatchId: 'dsp-repaired', title: 'Repaired' }]
+    writeFileSync(dispatchesPath, JSON.stringify(repaired), 'utf8')
+    const res = await handleDispatch(h.roster!, new Request('http://127.0.0.1/api/cabinet.dispatch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'rehydrate' }),
+    }))
+    expect(res.status).toBe(200)
+    expect(h.roster!.getDispatches().map(d => d.dispatchId)).toEqual(['dsp-repaired'])
+    expect(h.roster!.getDispatchesError()).toBeUndefined()
+  }, 30_000)
+
+  it('honours an external deletion of an unchanged dispatch record during CAS merge (three-way)', async () => {
+    const a = {
+      dispatchId: 'dsp-3w-a',
+      fromSeatId: 'chief',
+      fromSessionId: 'sess-chief',
+      toSeatId: 'research',
+      toDisplayName: '研究专席',
+      title: 'A',
+      status: 'done',
+      queuedAt: '2026-12-28T00:00:00.000Z',
+    }
+    const b = { ...a, dispatchId: 'dsp-3w-b', title: 'B', queuedAt: '2026-12-28T00:01:00.000Z' }
+    const h = await createRealCabinetHarness({
+      reconcileRoster: true,
+      seedCabinetFiles: { 'dispatches.json': JSON.stringify([a, b]) },
+    })
+    harnesses.push(h)
+    const path = join(h.dataDir, 'dispatches.json')
+    // External repair deletes A (unchanged in memory); B is dismissed in memory at the same time.
+    writeFileSync(path, JSON.stringify([b]), 'utf8')
+    expect(h.roster!.dismissDispatch('dsp-3w-b')).toBe(true)
+    const onDisk = JSON.parse(readFileSync(path, 'utf8')) as Array<{ dispatchId: string }>
+    expect(onDisk).toEqual([])
+    expect(h.roster!.getDispatches()).toEqual([])
+  }, 30_000)
+
 })

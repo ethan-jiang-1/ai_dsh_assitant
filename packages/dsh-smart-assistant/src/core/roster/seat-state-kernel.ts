@@ -615,7 +615,7 @@ function buildUpdatedSeatFields(
   }
   // BUG-827 / BUG-828: compare effective capability surface instead of raw partial fields.
   const capsChanged = capabilitySurfaceSignature(existing, nextCaps) !== capabilitySurfaceSignature(existing, existingCaps)
-  const liveSession = existing.currentSessionId !== undefined && existing.disabled !== true
+  const liveSession = existing.disabled !== true
   const requiresBlankSessionCheck = nextPreset === existing.preset
     && (capsChanged || nextClearance !== existing.clearance)
     && liveSession
@@ -678,7 +678,7 @@ function finalizeSeatUpdate(
     || JSON.stringify(updated.authorizedDirs) !== JSON.stringify(existing.authorizedDirs)
     || JSON.stringify(updated.capabilities) !== JSON.stringify(existing.capabilities)
     || JSON.stringify(updated.knowledge) !== JSON.stringify(existing.knowledge)
-  if ((presetChanged || securityChanged) && updated.disabled !== true && existing.currentSessionId !== undefined && isSeatBusy) {
+  if ((presetChanged || securityChanged) && updated.disabled !== true && isSeatBusy) {
     return fail('CONFLICT', 409, `席位「${existing.displayName}」正在执行任务或等待审批，请完成后再修改能力档位或安全边界。`, 'seat_busy')
   }
   let archivedDisabledSid: string | undefined

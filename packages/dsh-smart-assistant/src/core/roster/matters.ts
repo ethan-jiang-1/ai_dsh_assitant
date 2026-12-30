@@ -119,6 +119,9 @@ export function parseMattersArray(parsed: readonly unknown[]): ReadResult<readon
         }
       }
       const specialistChildren = stringMap(item.specialistChildren)
+      const specialistChildSignatures = stringMap(item.specialistChildSignatures)
+      const previousSessionIds = stringArray(item.previousSessionIds)
+      const deskDir = typeof item.deskDir === 'string' && item.deskDir.trim() !== '' ? item.deskDir : undefined
       const pendingItems = pendingItemsOf(item.pendingItems)
       const optionalTimestamp = (v: unknown): string | undefined =>
         typeof v === 'string' && v !== '' ? v : undefined
@@ -142,6 +145,9 @@ export function parseMattersArray(parsed: readonly unknown[]): ReadResult<readon
           : {}),
         ...(pendingItems !== undefined ? { pendingItems } : {}),
         ...(specialistChildren !== undefined ? { specialistChildren } : {}),
+        ...(specialistChildSignatures !== undefined ? { specialistChildSignatures } : {}),
+        ...(deskDir !== undefined ? { deskDir } : {}),
+        ...(previousSessionIds.length > 0 ? { previousSessionIds } : {}),
         ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
         ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
         ...(pendingAnsweredAt !== undefined ? { pendingAnsweredAt } : {}),

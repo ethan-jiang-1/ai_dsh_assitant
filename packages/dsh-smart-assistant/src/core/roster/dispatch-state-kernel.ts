@@ -7,8 +7,10 @@
  *
  * @module src/core/roster/dispatch-state-kernel
  */
-import type { CabinetPresetId, DispatchRecord, MatterStatus } from '../types.ts'
+import type { CabinetPresetId, DispatchRecord, DispatchStatus, MatterStatus } from '../types.ts'
 import { appendDispatchStep } from './dispatches.ts'
+
+export const TERMINAL_DISPATCH_STATUSES: ReadonlySet<DispatchStatus> = new Set(['done', 'error', 'interrupted'])
 
 export interface PendingSettlementEntry {
   readonly record: DispatchRecord

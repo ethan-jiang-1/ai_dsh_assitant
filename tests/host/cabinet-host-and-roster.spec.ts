@@ -1015,7 +1015,13 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     await new Promise(r => setTimeout(r, 20))
     expect(settled).toBe(false)
 
+    // Real DSH order: `turn/start` is appended before the claiming `user/message(cabinet-consult)`.
+    const task2 = env.roster.getDispatches().find(d => d.title === 'Task 2' && d.executionMode === 'root-session')
+    if (task2 === undefined) throw new Error('Task 2 dispatch record missing')
     emitWithSeq(env.ctx, targetAgent.session, 'turn/start', { turn: 3 })
+    emitWithSeq(env.ctx, targetAgent.session, 'user/message', {
+      source: { kind: 'cabinet-consult', form: 'relay', dispatchId: task2.dispatchId, fromSeatId: primarySeat.id }, content: [],
+    })
     emitWithSeq(env.ctx, targetAgent.session, 'assistant/message', syntheticAssistantPayload('Task 2 real answer', 3, 1))
     emitWithSeq(env.ctx, targetAgent.session, 'turn/end', { turn: 3 })
     const outcome = await waitPromise

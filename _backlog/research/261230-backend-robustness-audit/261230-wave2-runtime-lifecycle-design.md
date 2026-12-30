@@ -77,3 +77,40 @@ intent: 基于源码与 vendor/dsh 上游语义，给出 Track A 运行态骨架
 |---|---|---|
 | **F1 · 搬家后重开 30 天内归档事项** | **A：透明迁新会话**（保留旧 ws 可删，重开时自动落到新 `host.deskDir` 并带入摘要与已迁交付物，旧 `sessionId` 留作检索） | B：明确拒绝原地重开，指引用户新建续接事项 |
 | **F2 · DSH 0.3.0 同事项同专席续聊** | **A：接通原生冷恢复 `sendMessage`**（持久化 `specialistChildSignatures` 保留多轮专席上下文与 BUG-889 签名校验 + 并发激活串行/CAS 回滚） | B：移除死分支，统一单次全新派生并在 `brief` 显式带摘要 |
+
+## 六、实施与对抗审查补遗（Wave 2 落地记录）
+
+> 落地验证：`pnpm check`（1849/1849 tests、17/17 gates，`repo-ready` worker 启动超时偶发一次、单跑通过后复跑全绿）、`pnpm verify:fast` 全绿；新增 `tests/host/wave2-lifecycle-hardening.spec.ts` 与 4 份既有测试扩写。
+
+### 6.1 已落地实现
+
+- **T3 无环锁序与重入**：`SeatLifecycleCoordinator` 使用 `AsyncLocalStorage` 记录当前 async 上下文是否已持 `'manifest:all'`，`withManifestLock` 包裹 `createSeat`/`cloneSeat`/`toggleSeatDisabled`/`updateSeat`/`reconcileSeats`/`rotateSeat`/`syncSeatPresetOrRotate`；持锁路径内调用这些公共入口会重入内部 `*Locked` 实现而不二次排队（修复测试注入 `roster.syncSeatPresetOrRotate` 的 seam 与 `updateSeat → rotateSeat` 自死锁）。`relocateDeskDir` 持 `'manifest:all'` → `'matters:all'`；它的 `syncRoutineSchedules` 移到锁外执行（避免 `routines:sync` → `ensureSeatSession` 反向绕锁）；`openMatter`/`reopenMatter` 在 `matters:all` 队列中排在搬家之后，从而读到新 `host.deskDir`。
+- **搬家门禁与忙碌判定**：`relocateDeskDir` 前置检查转换为 `isSeatBusy` + `hasOpenDispatches` + 活跃 `primary-topic` 会话 + `ensuringSeats.size`；`runEnsureSeatSession` 在入口、创建后各检查一次 `isRelocating()` 并取消/回滚新会话；`isSeatBusy(seatId)` = 根会话忙碌 ∪ `dispatches.hasOpenDispatchForSeat(seatId)`（queued/running/waiting_approval）；`seat-state-kernel` 去掉 `existing.currentSessionId !== undefined` 前置，`updateSeat` 对无会话懒席位按 blank 处理；`executeSeatRotation` Step 4 增加 `currentSeat.disabled === true || currentSeat.preset !== seat.preset` 拒绝，仍走原有回滚路径。
+- **F1=A 透明迁新**：`MatterRecord` 增 `deskDir` / `previousSessionIds`（同时 `specialistChildSignatures`）；新建专事记录 `deskDir`；搬家前 `stampMatterDeskDirs` 为旧记录回填；`reopenMatterLocked` 与 `forwardMatterUpdate` 命中 `resolve(deskDir) !== resolve(host.deskDir)` 时，在新 workspace 新会话、重命名、更新 `sessionId`/`deskDir`/`previousSessionIds` 并清空旧子代理绑定/签名；旧会话保持 archived 供 `session_recall`。
+- **F2=A 冷恢复续聊**：`specialistChildSignatures` 持久化进 `matters.json`；`bindSpecialistChild` 记录/替换；`rollbackSpecialistChild` 清理失败子签名；`existingChildLive` 不再要求 `agents.list()` 中存在活子代理，只要求非 active 且持久签名全等；`subagents.sendMessage` 调上游原生 `restoreTarget` 冷恢复；`agent/disposed` 不再删除签名；新增按 `dispatch-seat:<matterId|callerSid>:<to>` 的 dispatch 激活串行锁（`withDispatchSeatLock`）。
+- **T6 终态/HMR/CAS**：`TERMINAL_DISPATCH_STATUSES`（`done/error/interrupted`）；`recordWaitingQuestionDispatch` / `recordErroredDispatch` / 子代理 wait `onBeforeResolve` / 旧根 `awaiting_principal...` 分支在写状态或加跟踪 Set 前判断终态；`createDispatchWaitHandle` 在绑定 abort 监听前先判已 abort；`roster-bridge` effect cleanup 第一步置 `disposed = true`，`syncDispatchTools`/`bindDispatchTool`/`bindOpenMatterTool` 入口短路；`rehydrateDispatches` 暴露到 `CabinetRosterService` 与 `POST /api/cabinet.dispatch {action:'rehydrate'}`；`persistDispatches` 冲突时最多 3 次有界合并（`lastKnownDispatchIds` 让内存删除不被外部 repair 复活、外部新增保留、内存记录优先），成功后刷新哈希；`CabinetHostService.reloadManifestFromDisk()` 接入 seat-lifecycle 的四次 CAS 重试循环。
+- **P2 收口**：`markMatterPendingQuestion` 用 `computeMatterStatus`；`forwardMatterUpdate` 增加已 abort 检查、`followup` try/catch 清理 `pendingMatterTurnSids`、`turned/pending_confirm` 回流 `active`；`docs/contracts/data-model.md` 同步 `deskDir`/签名/`previousSessionIds` 与搬家约定。
+
+### 6.2 诚实未竟与偏差（不在本波验收矩阵内的 P2）
+
+- `ensureSeatSession` 不排队 `'manifest:all'`（仅由 `relocateInFlight` / `ensuringSeats` 门禁拦截搬家窗口），原因是 `routines:sync` 与 `rotateSeat`（持 manifest 锁时调用 `syncRoutineSchedules`）之间若直接锁会互等；依赖 `commitManifest` CAS 与各循环重载自愈。现已用 `trackDiskWrite` 把懒唤醒纳入 `drainWrites()`，HMR 不再遗留未 drain 的 `ensureSeatSession`。
+- 搬家期间 `openMatter`/`reopenMatter` 采取“在 `matters:all` 队列中等待并落到新 desk”，而非立即 409；等价于透明成功，少一次用户可见失败。
+- `migrateDeskContents` 半程失败幂等化、`preAnswerDraftSuppressed` 抽取、`user-question-reply` 的 `consecutiveWakes` 重置/宿主注入源区分/`flushSettlements` 清旧 debounce timer、`attributeScheduleDelivery` try/catch 与 `runRoutineNow` 内存运行态先后顺序未在本波改动（保留为后续 Wave 3 一并处理或另立卡）。
+- `reloadManifestFromDisk()` 已接入 seat-lifecycle 的 CAS 重试循环、`executeSeatRotation`/`executeDeskRelocation` 的 `reloadManifest` 端口钩子（冲突后重读），以及 CRUD commit 冲突后的 reload；其余 `commitManifest` 调用者仍保持既有冲突语义。
+
+### 6.3 第二轮 fresh-context 对抗审查与修复（2026-12-30）
+
+- **审查结论**：三个独立 fresh-context 审查（1 个 T3/T4/T6 主审 + 2 个拆题复审；同厂 deepseek-v4.1-flash，非跨厂）初判均 FAIL；共指出：
+  - P1：`hasOpenDispatches` 误把 `interrupted` 记录当在途导致搬家被历史终态永久阻塞；
+  - P1：`waitForSessionTurn` 的 owner 判据在真实 DSH 事件顺序下失效 —— upstream 先追加 `turn/start` 再追加 `user/message(cabinet-consult)`，排队 `wait:true` 会错过 `sawTurnStart` 而在 90s 后泄漏（原 BUG-208 测试把 `user/message` 放在 `turn/start` 之前，掩盖了该问题）；
+  - P1/P2：B1-P1-6 的 reload 未覆盖 rotation/relocation 两个 CAS 重试循环与非重试 CRUD 的永久 409；
+  - P2：F2 spawn 失败回滚恢复 `specialistChildren` 却丢旧子签名、continuation wait 中断后 `setAsyncDispatch(true)` 重新入跟踪 Set、`relocateInFlight` 过早设置误拒已排队的 rotate、rotate 同 tick 二次调用单飞回退、dispatch-seat 锁内使用锁前快照、`reload` 在 catch 内抛错跳过 orphan 清理、early-abort 后仍注册 session 监听并继续 followup、`forwardMatterUpdate` 已投递后 abort 仍抛半应用错误、`rehydrateDispatches` 把 stale running 保留并且不重建 tracking、CAS 合并复活外部已删除的已知记录、`previousSessionIds` 未被 session_recall matter-aware 读取、签名无限增长、共享 dispatch 路由请求类型未加 rehydrate。
+- **已修复并复跑**：
+  - 新增 `hasAnyOpenDispatch()`；`relocateDeskDir` 只认 `queued|running|waiting_approval`。
+  - `waitForSessionTurn`：收到自身 `user/message(cabinet-consult, dispatchId)` 时补记 `sawTurnStart`；`interrupted` 且无他人占槽时允许消费自身迟到 turn 事件；BUG-208 测试改为真实事件顺序 `turn/start → user/message → assistant/message → turn/end` 并通过。
+  - `RotationPorts.reloadManifest` 接入 `executeSeatRotation` / `executeDeskRelocation` 冲突重试；SeatLifecycle 的 4 个重试循环和 CRUD commit catch 通过 `reloadManifestQuietly` 重载并继续清理（reload 抛错仅 warn，不跳 orphan 回滚）。
+  - `bindSpecialistChild` 不在试探绑定阶段删除旧签名（回滚后旧子可续聊）；签名表按当前绑定 + 新子裁剪，超过 32 条时丢弃不可达旧签名（有界）。
+  - continuation wait 的 `awaiting_principal` 分支与 legacy 分支一样先查终态；early-abort 在注册监听/followup 前直接 `cleanupWait(); return`；`rehydrateDispatches` 用 `createDispatchKernelState(recovered.records)` 完整重建 tracking（并将 open rows 标 interrupted）；CAS 冲突改为三方合并（base=`lastSyncedRecords`、disk 外部修复、memory）：未变记录采纳外部删除/编辑，内存改动优先，外部新增保留。
+  - `rotateSeat` 加同步 `rotationReservations` 单飞（同 tick 二次调用立即拒绝），`syncSeatPresetOrRotateLocked` 走公共带保留 wrapper；`withDispatchSeatLock` 锁内 shadow 重读 `targetSeat`/`matter`（避免陈旧快照）；`stampMatterDeskDirs` 改用原始 `host.deskDir`（避免 symlink 失败搬家导致假迁移）；`ensureSeatSession` 用 `trackDiskWrite` 纳入 drain；`resolveDispatchForSession` 的 terminal filter 改排除整个 `TERMINAL_DISPATCH_STATUSES`；`DispatchRouteRequest` 增加 `{action:'rehydrate'}` 联合。
+  - 新增回归：interrupted 历史不阻塞 relocation、out-of-band `cabinet.yaml` revision bump 后 rotate 成功与下一次 updateSeat 成功、relocation 入口 gate 计数隔离、CAS 外部删除三方合并；另保留 F1/F2/busy/terminal/rotation 测试。
+- **仍保留的诚实边界**：`previousSessionIds` 未接 matter-aware `session_recall`（文档已按“通用 FTS 可命中、不作为当前事项 sessionId”表述）；早于本功能已完成的搬迁无法推断旧归档事项的 `deskDir`；F1 不在新会话中自动注入旧摘要（由续聊 brief/摘要字段承接）；F2 的 `sendMessage` 冷恢复在测试中为 stub（未驱动真实 vendor `restoreTarget`）；`ensureSeatSession` 与 CRUD 仍靠 `relocating`/CAS 自愈而非统一 manifest 队列（`trackDiskWrite` 已补 drain）。

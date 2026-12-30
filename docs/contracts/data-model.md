@@ -22,7 +22,7 @@
   - **入库规则**：统一经集合根或 `collections[]` 解析（多集合无根返回 `400` 列候选）；`classification` 在集合/条目层单调上升，可信度按文档登记 `untrustedFiles: [<相对路径>]`（不因单篇外源文档改写集合级 `trust`）；文件名由来源登记 `fileSources` 决定（同内容复用、同源更新替代、异源加 `<stem>-<slug>` 不覆盖），被替旧文档移入 `.archive/` 自动排除出索引。
 - **事务队列与审计**：
   - `dispatches.json`：异步跨席委派队列（重启时未完在途单标 `interrupted`）；交付目录仅由该派单自身子会话的成功 `write`/`edit`/`present`/`verify_deliverable` 工具事件落定（不从回复散文正则抠）；下发有界全量记录，过滤早于事项创建日的历史误贴路径。
-  - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`；仅交付文件存在且自述已定稿/已交付/已关档时落 `delivered`（显式草稿落 `pending_confirm`，仅存待决项或原生提问才进「等你拍板」；空闲 `turned` 不入「办理中」）。`pendingItems[]` 以标签稳定哈希保持唯一 `id`（重读活交付物时剔除已删/重复/已拍板/说明行）；`deliverableDirs[]` 仅收 desk 内真实归属本事的目录。
+  - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`；仅交付文件存在且自述已定稿/已交付/已关档时落 `delivered`（显式草稿落 `pending_confirm`，仅存待决项或原生提问才进「等你拍板」；空闲 `turned` 不入「办理中」）。`pendingItems[]` 以标签稳定哈希保持唯一 `id`（重读活交付物时剔除已删/重复/已拍板/说明行）；`deliverableDirs[]` 仅收 desk 内真实归属本事的目录。记录创建时 `deskDir`、`specialistChildren` 与持久化的 `specialistChildSignatures`（DSH 0.3.0 原生冷恢复续聊的可信签名）；搬家后重开命中 `deskDir` 失配时透明迁到新 desk 的上活会话，旧 `sessionId` 记入 `previousSessionIds` 留痕（通用全文检索仍可命中其正文，但不作为当前事项 `sessionId`；F1=A）。
   - `shared/routines.json`：常规流程声明，另记 `sourceSessionId`、`sourceQuote` 与结构化 `lastTrigger`；`desk-inbox` 例程在 `inbox/` 为空时不唤醒专席。
   - `skills/`：用户自定义扩展技能目录（升级永不覆盖）。
   - `advisors/<seatId>/`：含 `seat.yaml`、`SOUL.md`、`MEMORY.md`、`pending-drafts.md`（外源巩固隔离草稿）、`topics/`（以 `${seat.id}-topics` 命名并在 **SQLite Schema v5** 索引按 `(collection_id, root_path)` 与 `abs_path` 隔离）、`skills/`、`knowledge/`。
@@ -41,7 +41,7 @@
 
 ## 三、6 步幂等会话轮转与换目录协议
 
-用于「开启新篇章」或更换 `<deskDir>`（搬家前校验 `matters.json` 含冷态在内无未归档在办专事，否则拒绝搬家）：
+用于「开启新篇章」或更换 `<deskDir>`（搬家前校验 `matters.json` 含冷态在内无未归档在办专事、在途派单与活跃主题会话，否则拒绝搬家；搬家期间持 `manifest:all` → `matters:all`，并发 `ensureSeatSession` 被拒绝；归档事项搬家后重开按上文 F1=A 透明迁新）：
 1. 在目标 `<deskDir>` 创建工作区与新会话并命名为 `seat.displayName`；
 2. 置顶新会话；
 3. 读取旧会话活跃日程（camelCase → snake_case，透传非空 `title`，临界过期一次性提醒夹逼至 `now + 5s`）并重建到新会话（此时保留旧日程）；

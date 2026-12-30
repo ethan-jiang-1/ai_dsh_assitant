@@ -135,6 +135,8 @@ export interface RotationPorts {
   readonly archiveSession: (sessionId: string) => Promise<void>
   readonly saveManifest: (manifest: CabinetManifest, expectedRevision: number) => Promise<CabinetManifest> | CabinetManifest
   readonly readManifest?: () => CabinetManifest
+  /** Refresh a stale in-memory manifest after a RevisionConflictError before the next retry. */
+  readonly reloadManifest?: () => void
   readonly onBeforeRotate?: (seat: SeatSpec, oldSessionId: string) => Promise<void>
   readonly now?: () => number
 }
@@ -309,6 +311,11 @@ export async function executeSeatRotation(
       commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was concurrently rotated`)
       break
     }
+    // B1-P1-2: a concurrent disable or preset/clearance change must abort the split-brain commit.
+    if (currentSeat.disabled === true || currentSeat.preset !== seat.preset) {
+      commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was disabled or retiered during rotation`)
+      break
+    }
     // Round-2 BUG-726: keep every retired chapter id. A 20-entry cap let the 21st-old chapter
     // fall back to `primary-topic` (desk + cabinet-general) and leak into the Topics list.
     const retiredIds = oldSessionId !== undefined
@@ -330,7 +337,10 @@ export async function executeSeatRotation(
       break
     } catch (err) {
       commitError = err
-      if (err instanceof RevisionConflictError && attempt + 1 < maxAttempts) continue
+      if (err instanceof RevisionConflictError && attempt + 1 < maxAttempts) {
+        ports.reloadManifest?.()
+        continue
+      }
       break
     }
   }
@@ -543,7 +553,10 @@ export async function executeDeskRelocation(
       break
     } catch (err) {
       commitError = err
-      if (err instanceof RevisionConflictError && attempt + 1 < maxAttempts) continue
+      if (err instanceof RevisionConflictError && attempt + 1 < maxAttempts) {
+        ports.reloadManifest?.()
+        continue
+      }
       break
     }
   }
