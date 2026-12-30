@@ -29,9 +29,9 @@
 | M4 | 损坏账本/解析失败 fail-open 静默回落 | 69 | **L2 `failOpenCollapseRatchetProblems`（`f3b1462` / `99bfe86`）** | `checks/gates/fail-open-collapses.baseline.json` 0 站点；已封堵 `let`-default、`const` 空别名、200d TTL 上限、反自审/占位符审批及写函数禁 `fail-open-ok`；`appendQuarantineDrafts` 与 `migrateDeskContents` 静默 catch 已显性化诊断 | 3 |
 | M5 | 表示变体：大小写/编码/别名/全半角/归一化 | 47 | L3 `tests/fixtures/adversarial-input-corpus.ts` | **L2 形态经 2026-12-23 实测不可行**：「扩展名比较前必须 `toLowerCase()`」在 `src/`+`checks/`+`tools/`+`probes/` 命中 63 处，逐条看**全部是合法用法**（仓内文件按约定小写、构建产物比对、且 BUG-1007 那处已修成 `lowerName`）。真正的 M5 缺陷只在「输入不可信」的面上成立（tarball 扫描、路径白名单），而那是每个面各自的领域判断，机械规则判不了。杠杆在 L3：该语料只有 1 个消费者、`fence-parameter-inventory.spec.ts` 零消费者 | 3 |
 | M6 | ParseGap：解析分歧/正则不全/围栏 | 62 | L3 分散在各处 spec | 第二轮已把围栏/frontmatter/注释/引用/memory provenance 等解析器收口进 `src/shared/`（23 个 src 消费者）；仍余 `core/verify/markdown-scan.ts` 与 `client/contract/markdown-fence.ts` 两个 compat barrel，及 `core/safety/parse.ts` 内联围栏 fallback 一处 | 3 |
-| M7 | 并发/竞态/乱序/二次进入/乐观锁 | 52 | L3 `coordinator-failure-matrix.spec.ts` | R6 有 56/73 张卡把「时序」轴答成不适用；12 张并发类卡同样豁免 | 3 |
+| M7 | 并发/竞态/乱序/二次进入/乐观锁 | 52 | L3 `coordinator-failure-matrix.spec.ts` | R6 有 56/73 张卡把「时序」轴答成不适用；12 张并发类卡同样豁免；2026-12-30 复验沿用 `coordinator-state-kernels` BUG-1110 回归，无新增局部补丁 | 3 |
 | M8 | 双投影/双实现/SSOT 漂移 | 64 | L2 部分（`contractMirrorProblems` + `src/shared/cabinet-api.ts`） | 覆盖 7 个上游同名接口与 `CabinetStateWireShape` 5 个三态投影器；其余双实现无机械守卫 | 3 |
-| M9 | 时序/生命周期/撤销/重试副作用 | 82 | L3 分散在各处 spec | 无「失败/取消/撤销/重试后状态与副作用仍在正确位置」的通用断言 | 3 |
+| M9 | 时序/生命周期/撤销/重试副作用 | 82 | L3 分散在各处 spec | 无「失败/取消/撤销/重试后状态与副作用仍在正确位置」的通用断言；2026-12-30 复验沿用 archive/unarchive 与 wake-counter 回归，无新增局部补丁 | 3 |
 | M10 | 截断/上限/预算/无界读 | 48 | L3 分散在各处 spec | 无统一的「上限必须显式」守卫 | 3 |
 | M11 | UI 错误态/可访问性/本地化 | 57 | L3 `ux-invariants-contracts` + `walk:dirty` 5 视口 | 冻结旅程是回放非真模型；错误态/无障碍断言靠逐卡补 | 3 |
 | M12 | 测试自身：断言锁错行为/夹具漂移/跳过 | 30 | L2 部分（AST `privateMockRegressionProblems` + `lanes.ts` 禁 retry/skip + `as-never` 基线） | `checks/test/asset-discipline.baseline.json` 0 round 文件 / 0 BUG 标题；`as-never-casts.baseline.json` 已压降至 `10 文件 / 13 指纹 / 14 处`（-97.0%）；`protection-floor` 已覆盖 16/16 门核心负例，逐分支负控仍靠 review | 3 |
