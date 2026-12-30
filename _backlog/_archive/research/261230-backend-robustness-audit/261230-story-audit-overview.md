@@ -39,7 +39,7 @@ intent: 将四路源码读码审计结果去重、映射到错误类别与四条
 
 ## 四条系统性 L1 重构轨道
 
-为什么建议按轨道做 L1 调整而不是逐条打补丁？对照 [错误类别注册表](../../ledgers/mistake-classes.md)，本次几乎所有问题都落在反复触发熔断的类别里——根本模式是**「同一件事有两份事实源或两个入口，后加的守卫只覆盖了其中一个」**：
+为什么建议按轨道做 L1 调整而不是逐条打补丁？对照 [错误类别注册表](../../../ledgers/mistake-classes.md)，本次几乎所有问题都落在反复触发熔断的类别里——根本模式是**「同一件事有两份事实源或两个入口，后加的守卫只覆盖了其中一个」**：
 
 1. **Track A · 单主权运行态生命周期与并发收敛（B1 + B4 Routine/Inbox）**：把席位、搬家、轮转、事项、懒唤醒与 HMR `disposed` 收进统一的生命周期锁与存活态；让 `isSeatBusy` 以「所有运行在该席位语义下的会话（含活跃子代理）」为单一定义；对 DSH 0.3.0 `SubagentManager` 销毁语义做出显式产品/架构抉择。
 2. **Track B · 完整污点与信道闭环（B2）**：所有模型间通信（`cabinet_ask`、`cabinet_open_matter`、`send_message`、`session_recall`、`@session`）与控制面文件落点（`.cabinet-dispatches/`、蓝图包播种、`authorizedDirs`/`deskDir`、`cabinet_calc` 桥接）必须服从同一份 Lite-IFC 与边界谓词。

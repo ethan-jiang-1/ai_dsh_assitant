@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [261230-backend-robustness-user-story-audit.md](261230-backend-robustness-user-story-audit.md) | Task | 待落地 | UI/UX 趋稳后按用户故事四边界敲打底层漏洞并推进四波 L1 重构落地 |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 

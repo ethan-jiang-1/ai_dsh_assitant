@@ -121,10 +121,14 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     writeFileSync(mdPath, '# 预算核验\n\n- 研发费用 99,999 元\n- 市场费用 8,000 元\n- 合计 20,000 元\n', 'utf8')
     const res2 = await getDeliverable(new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(relDir)}`))
     const body2 = await res2.json() as {
-      verification?: { trust?: string }
-      attribution?: { authorSeatId?: string; verifierSeatId?: string }
+      verification?: { trust?: string; trustReason?: string; receiptStale?: boolean }
+      attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
     }
-    expect(body2.verification).toBeUndefined()
+    // F4=A stale receipt: fail closed to seat-declared with an explicit stale warning, never green.
+    expect(body2.verification?.trust).toBe('seat-declared')
+    expect(body2.verification?.receiptStale).toBe(true)
+    expect(body2.verification?.trustReason).toContain('正文已变动，原宿主核验回执已失效')
+    expect(body2.attribution?.receiptStale).toBe(true)
     expect(body2.attribution?.authorSeatId).toBe('finance')
     expect(body2.attribution?.verifierSeatId).toBe('chief')
 
@@ -140,8 +144,10 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     symlinkSync(outsideJson, join(absDir, 'verification.json'))
     expect(isSafeRegularFileInDir(absDir, 'verification.json')).toBe(false)
     const res3 = await getDeliverable(new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(relDir)}`))
-    const body3 = await res3.json() as { verification?: { trust?: string } }
-    expect(body3.verification).toBeUndefined()
+    const body3 = await res3.json() as { verification?: { trust?: string; receiptStale?: boolean } }
+    // The symlinked verification.json is ignored; the stale host receipt still fails closed.
+    expect(body3.verification?.trust).toBe('seat-declared')
+    expect(body3.verification?.receiptStale).toBe(true)
   })
 
   it('hardens deliverable provenance against non-receipt verifies, stale sibling flags, bad keys, and symlinks', async () => {
@@ -225,19 +231,15 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     expect(normBody.attribution?.authorSeatId).toBe('chief')
     expect(normBody.attribution?.verifierSeatId).toBe('chief')
     expect(normBody.attribution?.receiptStale).toBeUndefined()
-    // R2-1: unnormalized/unlisted ?file=././README.md falls back to bundle.primaryFile (appendix.md)
-    // and never stamps README.md's receipt or a false receiptStale onto the returned file.
-    const slashFileBody = await (await getDeliverable(
+    // B4-P2-1: an explicit `?file=` that is not a bundle member (even an unnormalized spelling)
+    // must 404 instead of silently falling back to primaryFile.
+    const slashFileRes = await getDeliverable(
       new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(selfDir)}&file=${encodeURIComponent('././README.md')}`),
-    )).json() as {
-      bundle?: { primaryFile?: string }
-      verification?: { trust?: string }
-      attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
-    }
-    expect(slashFileBody.bundle?.primaryFile).toBe('appendix.md')
-    expect(slashFileBody.verification).toBeUndefined()
-    expect(slashFileBody.attribution?.verifierSeatId).toBeUndefined()
-    expect(slashFileBody.attribution?.receiptStale).toBeUndefined()
+    )
+    expect(slashFileRes.status).toBe(404)
+    const slashFileBody = await slashFileRes.json() as { ok?: boolean; errorCode?: string }
+    expect(slashFileBody.ok).toBe(false)
+    expect(slashFileBody.errorCode).toBe('not_found')
     // F-06: host /api/cabinet.deliverable keeps raw primaryFile parity when ?file= is omitted (R6-909 / BUG-409),
     // while /api/cabinet.state bundle listing represents the bundle via receipt-covered README.md.
     const defaultBody = await (await getDeliverable(
@@ -274,10 +276,10 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     const staleBody = await (await getDeliverable(
       new Request(`http://local/api/cabinet.deliverable?dir=${encodeURIComponent(selfDir)}&file=README.md`),
     )).json() as {
-      verification?: { trust?: string }
+      verification?: { trust?: string; receiptStale?: boolean; trustReason?: string }
       attribution?: { authorSeatId?: string; verifierSeatId?: string; receiptStale?: boolean }
     }
-    expect(staleBody.verification).toBeUndefined()
+    expect(staleBody.verification?.trust).toBe('seat-declared')
     expect(staleBody.attribution?.authorSeatId).toBe('chief')
     expect(staleBody.attribution?.verifierSeatId).toBe('chief')
     expect(staleBody.attribution?.receiptStale).toBe(true)

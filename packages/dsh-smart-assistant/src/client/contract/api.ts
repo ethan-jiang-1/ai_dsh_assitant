@@ -165,10 +165,12 @@ export class CabinetApiError extends Error {
   }
 }
 
-async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; error?: string; errorCode?: CabinetRouteErrorCode }> {
+async function readJsonPayload<T>(
+  res: Response,
+): Promise<T & { ok?: boolean; error?: string; reason?: string; errorCode?: CabinetRouteErrorCode }> {
   const raw = await res.text()
   try {
-    return JSON.parse(raw) as T & { ok?: boolean; error?: string; errorCode?: CabinetRouteErrorCode }
+    return JSON.parse(raw) as T & { ok?: boolean; error?: string; reason?: string; errorCode?: CabinetRouteErrorCode }
   } catch {
     throw new CabinetApiError(`HTTP ${res.status}`, res.status)
   }
@@ -181,7 +183,9 @@ async function callJson<T>(fetchFn: FetchLike, path: string, body?: unknown, sig
   const res = await fetchFn(API + path, init)
   const data = await readJsonPayload<T>(res)
   if (!res.ok || data.ok === false) {
-    throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode, data)
+    // Deliverable/source refusals carry the human diagnostic in `reason`; keep it as the message
+    // (details already retain the full payload) so the reader can show why a bundle was refused.
+    throw new CabinetApiError(data.error ?? data.reason ?? `HTTP ${res.status}`, res.status, data.errorCode, data)
   }
   return data
 }
@@ -440,7 +444,12 @@ export class CabinetClientStore {
   reopenMatter(matterId: string): Promise<MatterRecord> {
     return this.matterOp({ action: 'reopen', matterId })
   }
-  answerMatterPendingItems(payload: { matterId: string; itemId?: string; answer?: string }): Promise<MatterRecord> {
+  answerMatterPendingItems(payload: {
+    matterId: string
+    itemId?: string
+    answer?: string
+    answers?: Readonly<Record<string, string>>
+  }): Promise<MatterRecord> {
     return this.matterOp({ action: 'answer-pending', ...payload })
   }
   markMatterSeen(matterId: string): Promise<void> {
@@ -518,7 +527,9 @@ export class CabinetClientStore {
         ...(res.conflicts != null ? { conflicts: res.conflicts } : {}),
         ...(res.memoryBudget != null ? { memoryBudget: res.memoryBudget } : {}),
       })
-      void this.refresh(true)
+      // Await inside `trackMutation`: a fire-and-forget refresh captures the pre-commit epoch and
+      // is dropped + retried after the mutation ends, forcing two state requests for every call.
+      await this.refresh(true)
       return res
     })
   }

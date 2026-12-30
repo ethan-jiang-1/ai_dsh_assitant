@@ -74,6 +74,14 @@ async function setupRoutesHarness() {
     }),
     'utf8',
   )
+  // F4=A single trust source: the fixture earns its green badge from a host receipt, not from
+  // the seat-written verify.json. The receipt is keyed for memo.md (the bundle's primary file).
+  recordHostVerificationReceipt(dataDir, deskDir, join(deskDir, 'deliverables', '2026-q3-brief', 'memo.md'), {
+    documentText: readFileSync(join(deskDir, 'deliverables', '2026-q3-brief', 'memo.md'), 'utf8'),
+    seatId: 'finance',
+    header: '1/1 算术核验通过',
+    rows: [{ label: '营收（算术）', value: '13,000,000', ok: true }],
+  })
 
   const prevHome = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome
@@ -497,13 +505,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(deliv.json.scriptFile).toBe('verify.mjs')
       expect(deliv.json.verification).toEqual({
         header: '1/1 算术核验通过',
-        rows: [
-          // BUG-135: a seat-written check row the host cannot recompute keeps its text but loses
-          // the green tick — only the arithmetic appendix below earns one.
-          { label: '营收合计', value: '¥1,300 万' },
-          { label: '营收（算术）', value: '13,000,000', ok: true },
-        ],
-        // BUG-116: the host re-derived 13,000,000 from the delivered memo, so the record keeps its weight.
+        // The intact host receipt is the single trust source: only its signed rows are shown.
+        rows: [{ label: '营收（算术）', value: '13,000,000', ok: true }],
         trust: 'host-recomputed',
       })
       const src = await h.call('/api/cabinet.source?target=sources/q3.csv:L2-L2&dir=deliverables/2026-q3-brief')
@@ -654,7 +657,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       writeFileSync(join(h.deskDir, 'inbox', 'q4-ledger.csv'), 'item,amount\nrev,3420\n', 'utf8')
       // fs.watch delivery is best-effort under a loaded full-suite worker; assert the watcher is
       // bound, then use its explicit scan path to make the arrival assertion deterministic.
-      h.roster.scanInboxNow()
+      h.roster.scanInboxNow(true)
       await vi.waitFor(async () => {
         const probe = await h.call('/api/cabinet.state')
         const probeArrivals = probe.json.inboxArrivals as Array<{ fileName: string; relativePath: string }>
@@ -686,7 +689,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const enableInbox = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: 'inbox-finance-check', enabled: true })
       expect(enableInbox.status).toBe(200)
       writeFileSync(join(h.deskDir, 'inbox', 'q4-budget.csv'), 'item,amount\ncost,1200\n', 'utf8')
-      h.roster.scanInboxNow()
+      h.roster.scanInboxNow(true)
       await vi.waitFor(async () => {
         const probe = await h.call('/api/cabinet.state')
         const probeArrivals = probe.json.inboxArrivals as Array<{ fileName: string }>
@@ -709,7 +712,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const reloc = await h.call('/api/cabinet.desk', 'POST', { action: 'relocate', deskDir: newDesk })
       expect(reloc.status).toBe(200)
       writeFileSync(join(newDesk, 'inbox', 'new-sheet.csv'), 'k,v\na,1\n', 'utf8')
-      h.roster.scanInboxNow()
+      h.roster.scanInboxNow(true)
       await vi.waitFor(async () => {
         const probe = await h.call('/api/cabinet.state')
         expect((probe.json.inboxArrivals as Array<{ fileName: string }>).some(a => a.fileName === 'new-sheet.csv')).toBe(true)
@@ -1618,10 +1621,13 @@ describe('authenticated /api/cabinet.* host routes', () => {
         header?: string
         rows: Array<{ label: string; value: string; ok?: boolean }>
       }
-      expect(labelShareVer.trust).toBe('host-recomputed')
-      expect(labelShareVer.header).toBe('1/1 算术核验通过')
+      // F4=A: without a host receipt even an internally consistent verification.json is
+      // seat-declared — checks[] rows never inherit `ok: true` and the header stays self-reported.
+      expect(labelShareVer.trust).toBe('seat-declared')
+      expect(labelShareVer.header).toBe('100% 宿主机械复核通过')
+      expect(labelShareVer.rows.every(r => r.ok === undefined)).toBe(true)
       expect(labelShareVer.rows[0]).toEqual({ label: '阶段', value: '虚假净利润 ¥9,999 万' })
-      expect(labelShareVer.rows[1]).toEqual({ label: '阶段', value: '1', ok: true })
+      expect(labelShareVer.rows[1]).toEqual({ label: '阶段', value: '1' })
 
       // Malformed arithmetic entries downgrade instead of being silently skipped.
       writeFileSync(join(hijackDir, 'verification.json'), JSON.stringify({

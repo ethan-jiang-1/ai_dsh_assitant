@@ -1,16 +1,16 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-30
 ---
 
 # 收口：底层逻辑健壮性审计与四波 L1 重构落地
 
-> 立卡：2026-12-30 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-30 ｜ 结案：2026-12-31 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 审查：agent — 四波 fresh-context 4 枪对抗审查（同厂模型）并闭环修绿 + `pnpm check` 1931/1931 tests、17/17 gates ｜ 去向：none ｜ 可关闭：是
 
 **问题与期望结果：** UI/UX 趋稳后，系统性敲打支撑它的底层逻辑（工作流与并发、安全隔离与 Lite-IFC、活记忆/DREAM/能力成长、核验可信度/文档读取/Client↔Host 同步）在真实与对抗用户故事下是否健壮，并以四波 L1 边界重切与单源不变量收敛所有经源码证实的漏洞与隐患。
-**当前情况：** 四路源码读码审计与四波方案（T1–T12，分叉点 F1=A / F2=A / F3=A / F4=A）全部拍板收敛，研究题 [底层逻辑健壮性审计](../research/261230-backend-robustness-audit/README.md) 已翻为 `已定性`。**Wave 1（T1+T2）、Wave 2（T3+T4+T6）与 Wave 3（T5+T7+T8+T9）已实现并验证通过**：最新 `pnpm check` 1885/1885 tests、17/17 gates 全绿（Wave 1 另跑过 `pack-parity`/`release-smoke`/`bootstrap-guards-smoke`）；各波均经 fresh-context 4 枪对抗审查并闭环修复 P1/P2（详见 [Wave 1 定论](../research/261230-backend-robustness-audit/261230-wave1-security-core-design.md)、[Wave 2 定论](../research/261230-backend-robustness-audit/261230-wave2-runtime-lifecycle-design.md) 与 [Wave 3 定论](../research/261230-backend-robustness-audit/261230-wave3-data-memory-growth-design.md) 的实施补遗）。
-**未决问题：** 无；下一波 Wave 4（T10+T11+T12，F4=A）待实施。
-**下一步：** 实施并验证 Wave 4（核验单一信任源 F4=A、金融单位/容差、文档解析、Routine/Inbox 与前端防连击原语）。
+**当前情况：** 四路源码读码审计与四波方案（T1–T12，分叉点 F1=A / F2=A / F3=A / F4=A）全部拍板收敛并**全部实现、验证、审查、提交**：最新 `pnpm check` 1931/1931 tests、17/17 gates 全绿（Wave 1 另跑过 `pack-parity`/`release-smoke`/`bootstrap-guards-smoke`）。Wave 1–4 均经 fresh-context 4 枪对抗审查并闭环修复 P1/P2（详见 [Wave 1 定论](../research/261230-backend-robustness-audit/261230-wave1-security-core-design.md)、[Wave 2 定论](../research/261230-backend-robustness-audit/261230-wave2-runtime-lifecycle-design.md)、[Wave 3 定论](../research/261230-backend-robustness-audit/261230-wave3-data-memory-growth-design.md)、[Wave 4 定论](../research/261230-backend-robustness-audit/261230-wave4-verify-routines-client-design.md) 的实施补遗）。
+**未决问题：** 无；已知边界/未修 P2 已如实记入各波定论 §6.2/§6.3 与 §5.2/§5.3。
+**下一步：** 无；本卡关闭并随研究题归档。
 
 ## 外部结果三要素
 
@@ -32,13 +32,13 @@ opened: 2026-12-30
 | Wave 1 | T1（`B2-P0-1`/`B2-P0-2`）+ T2（`B2-P0-3`/`B2-P0-4`）：跨档信道闭环、正向污点传导、蓝图包白名单与 `deskDir` 校验、`cabinet_calc` 异步隔离 | 已验证 | `pnpm check`（1844/1844 tests、17/17 gates）、`pnpm pack-parity`、`pnpm release-smoke`、`pnpm bootstrap-guards-smoke` 全绿；Rung-5 金标双次 `DSH_SNAPSHOT=replay` 通过；fresh-context 4 枪审查的 P1/P2 已修复并补回归（见 Wave 1 定论补遗） |
 | Wave 2 | T3 + T4 + T6（已拍板 F1=A/F2=A）：无环锁序、DSH 0.3.0 冷恢复续聊、HMR drain 与 CAS 收口 | 已验证 | `pnpm check` 1856/1856 tests、17/17 gates 全绿；新增 `tests/host/wave2-lifecycle-hardening.spec.ts`（7 例）与 dispatch/rotation/CAS 回归；3 份 fresh-context 4 枪审查的 P1（中断记录阻塞搬家、真实事件序下 wait:true FIFO、rotation/relocation reload）与 P2 已修复并补测（见 Wave 2 定论 §6.3） |
 | Wave 3 | T5 + T7 + T8 + T9（已拍板 F3=A）：安全 P1、`ingest_knowledge` 污点、活记忆撤销、DREAM 原子发布与快照预算对齐 | 已验证 | `pnpm check` 1885/1885 tests、17/17 gates 全绿；新增 `wave3-security-hardening` / `wave3-recall-and-spill` / `wave3-t8-t9-invariants` / `ingest-provenance-pending` 回归；两路 fresh-context 4 枪审查的 P1（单向 excludedRoots 围栏、接受冲突后的 edit 洗白）与关键 P2 已修复并补测（见 Wave 3 定论 §6.3） |
-| Wave 4 | T10 + T11 + T12（已拍板 F4=A）：核验单一信任源、文档解析、Routine/Inbox 与前端防连击原语 | 待推进 | — |
+| Wave 4 | T10 + T11 + T12（已拍板 F4=A）：核验单一信任源、文档解析、Routine/Inbox 与前端防连击原语 | 已验证 | `pnpm check` 1931/1931 tests、17/17 gates 全绿；新增 `wave4-verify-units-reader` / `wave4-routines-inbox-routes` / `wave4-t12-client-invariants` / `wave4-receipt-workspace-root` 回归；两路 fresh-context 4 枪审查的 P1（宿主 archive 失败静默、runRoutineNow 重入窗口、授权目录 sourceFingerprints 失配、scanNow 绕过稳定门）与关键 P2 已修复并补测（见 Wave 4 定论 §5.3） |
 
 ## 已知与未决
 
-- 历史 ADR 与否决边界核对：已查 [docs/architecture.md](../../docs/architecture.md)、[product.md](../../docs/contracts/product.md)、[security.md](../../docs/contracts/security.md)、[data-model.md](../../docs/contracts/data-model.md)、[agent-behavior.md](../../docs/contracts/agent-behavior.md)、[notes/rejected/AGENTS.md](../../notes/rejected/AGENTS.md)、[triggers.md](../triggers.md) 与 [错误类别注册表](../ledgers/mistake-classes.md)。
+- 历史 ADR 与否决边界核对：已查 [docs/architecture.md](../../../docs/architecture.md)、[product.md](../../../docs/contracts/product.md)、[security.md](../../../docs/contracts/security.md)、[data-model.md](../../../docs/contracts/data-model.md)、[agent-behavior.md](../../../docs/contracts/agent-behavior.md)、[notes/rejected/AGENTS.md](../../../notes/rejected/AGENTS.md)、[triggers.md](../../triggers.md) 与 [错误类别注册表](../../ledgers/mistake-classes.md)。
 - **上游只读约束**：`vendor/dsh`（`dsh-v0.3.0-rc.4`）只读严禁打补丁；`SubagentManager.finishDisposal`、`HttpFetchProvider`、`WorkspaceRegistry` 等上游语义一律在 `packages/dsh-smart-assistant/` 侧适配或明确合同边界。
-- **熔断纪律**：对照 [mistake-classes.md](../ledgers/mistake-classes.md)，`M2`–`M11` 均远超 3 次熔断阈值；每波坚持 L1 边界重切与单源不变量，不堆叠局部 `if`。
+- **熔断纪律**：对照 [mistake-classes.md](../../ledgers/mistake-classes.md)，`M2`–`M11` 均远超 3 次熔断阈值；每波坚持 L1 边界重切与单源不变量，不堆叠局部 `if`。
 
 ## 方案与取舍
 

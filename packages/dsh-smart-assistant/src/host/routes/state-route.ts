@@ -37,7 +37,10 @@ export async function handleGetState(
     CabinetRosterService,
     'getActiveDispatches' | 'getDispatches' | 'getDispatchesError'
     | 'getInboxArrivals' | 'getIgnoredInboxFiles' | 'getReconcileError' | 'getRoutines'
-  >,
+  > & {
+    readonly isInboxWatching?: () => boolean
+    readonly scanInboxNow?: () => void
+  },
 ): Promise<Response> {
   const facade = ctx.get('cabinetMemoryWrites')
   if (facade !== undefined) await facade.whenReady()
@@ -59,6 +62,12 @@ export async function handleGetState(
   // BUG-112: provenance survives the transient receipt — the panel reads the full recent history,
   // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
   const { memoryProposals, memoryProposalHistory, memoryProposalsError } = selectMemoryProposalView(host.dataDir)
+  // BUG-1057: if the fs watcher died (or could not start), the read projection still rescans the
+  // inbox so newly dropped files are never invisible while watching is down.
+  if (typeof roster.isInboxWatching === 'function' && typeof roster.scanInboxNow === 'function'
+    && !roster.isInboxWatching()) {
+    roster.scanInboxNow()
+  }
   const inboxArrivals = roster.getInboxArrivals()
   const ignoredInboxFiles = roster.getIgnoredInboxFiles()
 

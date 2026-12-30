@@ -41,6 +41,14 @@ const VALID_COMMA_GROUPING_RE = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u
 const LEADING_GAP_RE = /^[ \t\u00A0\u3000]*/u
 const SPACED_EXPONENT_RE = /^[eE][+-]?\d/u
 const SI_FINANCE_SUFFIX_RE = /^(?:[kmbt]|mn|bn|mm)(?![a-z])/iu
+/**
+ * Compound Chinese units that begin with a magnitude character but are NOT multipliers (`20 百分点`,
+ * `3.5 千克`, `500 千瓦`). Checked before {@link OTHER_CN_MAGNITUDE_RE} so their mantissa is kept.
+ */
+const NON_MULTIPLIER_CN_UNIT_RE = /^(?:百分点|千克|千米|千瓦|千伏|千赫|千焦|千卡|千字节|兆瓦|兆赫|兆字节)/u
+const PERCENT_MAGNITUDE_RE = /^[%％]/u
+const PERMILLE_MAGNITUDE_RE = /^[‰]/u
+const BASIS_POINT_MAGNITUDE_RE = /^(?:bps|bp)(?![a-z])/iu
 const OTHER_CN_MAGNITUDE_RE = /^[兆千百十]/u
 const AFTER_WAN_COMPOUND_RE = /^[\d亿兆千百十]/u
 const AFTER_YI_COMPOUND_RE = /^[\d兆万千百十]/u
@@ -63,13 +71,13 @@ const DOCUMENT_NUMBER_SCAN_RE = new RegExp(
     // (`2026/12/03`, `2026 / 12 / 03`, full-width `／`) are dates, not numeric evidence.
     // Bare month/day fragments (`12月`, `3日`) are matched too; a preceding-digit lookbehind
     // keeps `500 日元` / `3 个月` / `5 年` out of the date branches.
-    String.raw`(?<!\d)\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?${DATE_TIME_SUFFIX}`,
+    String.raw`(?<!\d)\d{4}\s*年(?:\s*(?:0?[1-9]|1[0-2])\s*月(?:\s*(?:0?[1-9]|[12]\d|3[01])\s*[日号])?)?${DATE_TIME_SUFFIX}`,
     // BUG-917: constrain slash-date years to 1900..2199, months to 1..12, days to 1..31 so ratios
     // like `1200/12` stay intact, and also match US `MM/DD/YYYY` dates.
     String.raw`(?<!\d)(?:19|20|21)\d{2}\s*[/／]\s*(?:0?[1-9]|1[0-2])(?:\s*[/／]\s*(?:0?[1-9]|[12]\d|3[01]))?${DATE_TIME_SUFFIX}(?!\d|\.\d)`,
     String.raw`(?<!\d)(?:0?[1-9]|1[0-2])\s*[/／]\s*(?:0?[1-9]|[12]\d|3[01])\s*[/／]\s*(?:19|20|21)\d{2}${DATE_TIME_SUFFIX}(?!\d|\.\d)`,
-    String.raw`(?<!\d)\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?`,
-    String.raw`(?<!\d)\d{1,2}\s*(?:日|号)(?!\p{L})`,
+    String.raw`(?<!\d)(?:0?[1-9]|1[0-2])\s*月(?:\s*(?:0?[1-9]|[12]\d|3[01])\s*[日号])?`,
+    String.raw`(?<!\d)(?:0?[1-9]|[12]\d|3[01])\s*(?:日|号)(?!\p{L})`,
     String.raw`\d+(?:\.\d+){2,}`,
     String.raw`(-?)(\d+(?:,\d+)*(?:\.\d+)?)([eE][+-]?\d+)?`,
   ].join('|'),
@@ -132,6 +140,11 @@ function resolveMagnitudeMultiplier(rest: string): number | undefined {
   const afterGap = rest.replace(LEADING_GAP_RE, '')
   if (SPACED_EXPONENT_RE.test(afterGap)) return undefined
   if (SI_FINANCE_SUFFIX_RE.test(afterGap)) return undefined
+  // Ratio units share the arithmetic gate's decimal convention: 12.5% == 0.125, 50bps == 0.005.
+  if (PERCENT_MAGNITUDE_RE.test(afterGap)) return 0.01
+  if (PERMILLE_MAGNITUDE_RE.test(afterGap)) return 0.001
+  if (BASIS_POINT_MAGNITUDE_RE.test(afterGap)) return 0.0001
+  if (NON_MULTIPLIER_CN_UNIT_RE.test(afterGap)) return 1
   if (OTHER_CN_MAGNITUDE_RE.test(afterGap)) return undefined
   if (afterGap.startsWith('万')) {
     const tail = afterGap.slice(1).replace(LEADING_GAP_RE, '')
@@ -247,7 +260,11 @@ export function crossCheckDeclaredNumbers(
   return { checked: declared.length, verified, mismatches }
 }
 
-/** Verdict the reader/panel renders for one bundle's verification evidence. */
+/**
+ * Pure numeric cross-check verdict for one bundle's self-declared record. F4=A: this is NOT the
+ * display trust source — `parseDeliverableVerification` only uses its `downgradeReason` and awards
+ * `host-recomputed` solely from an intact host `verify_deliverable` receipt.
+ */
 export interface SeatVerificationAssessment extends DeclaredNumberCheck {
   readonly trust: VerificationTrust
   /** Human-facing reason for a downgrade, empty when host-recomputed. */
@@ -255,9 +272,9 @@ export interface SeatVerificationAssessment extends DeclaredNumberCheck {
 }
 
 /**
- * Decide how much a bundle's own verification record is worth. Anything the host cannot re-derive
- * from the delivered text — a missing number, a non-finite value, or no declared numbers at all —
- * downgrades the whole record to `seat-declared`.
+ * Recompute whether every declared number can be re-derived from the delivered text (pure numeric
+ * evidence). A missing number, non-finite value, or empty declaration yields a downgrade reason;
+ * under F4=A this helper never grants display trust by itself — only a host receipt can.
  */
 export function assessSeatVerification(input: {
   readonly documentText: string

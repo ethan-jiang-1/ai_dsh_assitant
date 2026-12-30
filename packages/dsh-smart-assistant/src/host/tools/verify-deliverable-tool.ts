@@ -196,7 +196,7 @@ export function registerVerifyDeliverableTool(
   const sid = String(agent.id)
   return agent.ctx.tools.register(defineTool({
     name: 'verify_deliverable',
-    description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers (links must stay inside the bundle directory — cite other bundles as plain backticked `path:Lx-Ly` text), `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared `value` must match the recomputed result within a relative tolerance of 1e-9 (so a repeating decimal needs about 10 significant digits, e.g. `166.6666667` not `166.666667`), and declared numbers must also appear in the document body verbatim, and when no figures are declared the receipt says the numbers were not recomputed. Citation lists are read from dedicated evidence headings (`## 证据`, `## 依据`, `## 引用`, `## Evidence` …; never reuse `## 事实` for citation bullets): every bullet under an evidence heading must be a real citation, so put facts under `## 事实` and arithmetic derivation under its own top-level `## 计算过程` heading rather than inside an evidence list.',
+    description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers (links must stay inside the bundle directory — cite other bundles as plain backticked `path:Lx-Ly` text), `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared `value` must match the recomputed result within a relative tolerance of 1e-9 (so a repeating decimal needs about 10 significant digits, e.g. `166.6666667` not `166.666667`), and declared numbers must also appear in the document body verbatim, and when no figures are declared the receipt says the numbers were not recomputed. Ratio units follow the decimal convention on both sides: declare and print `%` values as decimals (`12.5%` means 0.125), `‰` as ×0.001, and basis points `bp`/`bps` as ×0.0001 (`50bps` means 0.005); `万`/`亿` scale by 10,000/100,000,000. Citation lists are read from dedicated evidence headings (`## 证据`, `## 依据`, `## 引用`, `## Evidence` …; never reuse `## 事实` for citation bullets): every bullet under an evidence heading must be a real citation, so put facts under `## 事实` and arithmetic derivation under its own top-level `## 计算过程` heading rather than inside an evidence list.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to the deliverable Markdown file (or README.md inside a deliverable directory).' },
       workspace: { type: 'string', description: 'Base workspace directory for resolving relative citations (defaults to session cwd).' },
@@ -380,6 +380,7 @@ export function registerVerifyDeliverableTool(
         }
       }
 
+      const allSourceFingerprints = autoSnaps.length > 0 ? [...snaps, ...autoSnaps] : snaps
       const vCtx: DeliverableVerificationContext = {
         targetFile,
         baseWorkspace,
@@ -389,7 +390,7 @@ export function registerVerifyDeliverableTool(
         checkMemoStructure: check_memo_structure === true,
         figures: figList,
         totals: totList,
-        sourceFingerprints: autoSnaps.length > 0 ? [...snaps, ...autoSnaps] : snaps,
+        sourceFingerprints: allSourceFingerprints,
         signal: exec.signal,
       }
 
@@ -490,11 +491,34 @@ export function registerVerifyDeliverableTool(
             ...totList.map(t => ({ label: t.label, value: formatVerifiedNumber(t.value), ok: true as const })),
             ...figList.map(f => ({ label: f.label, value: formatVerifiedNumber(f.value), ok: true as const })),
           ]
+          // Persist referenced source fingerprints (desk-relative when inside the desk) so a later
+          // change to the underlying evidence invalidates the receipt instead of leaving a stale green badge.
+          const baseCanonical = resolveCanonicalSync(baseWorkspace, '/')
+          const receiptSources = new Map<string, { readonly sha256: string; readonly workspaceRoot: string }>()
+          for (const fp of allSourceFingerprints) {
+            // Paths are relative to the same workspace that passed the freshness gate. Record the
+            // anchor too: an authorizedDirs workspace is outside deskDir, so later drift checks
+            // must resolve against that workspace rather than the desk.
+            const abs = resolveCanonicalSync(fp.path, baseCanonical)
+            const rel = relative(baseCanonical, abs).replaceAll('\\', '/')
+            if (rel !== '' && !rel.startsWith('..') && !receiptSources.has(rel)) {
+              receiptSources.set(rel, { sha256: fp.sha256, workspaceRoot: baseCanonical })
+            }
+          }
           receiptSha256 = recordHostVerificationReceipt(host.dataDir, host.deskDir, resolvedTarget, {
             documentText: markdown,
             seatId: seat.id,
             rows: verifiedRows,
             header: `${String(verifiedRows.length)}/${String(verifiedRows.length)} 算术核验通过`,
+            ...(receiptSources.size > 0
+              ? {
+                sourceFingerprints: [...receiptSources.entries()].map(([path, v]) => ({
+                  path,
+                  sha256: v.sha256,
+                  workspaceRoot: v.workspaceRoot,
+                })),
+              }
+              : {}),
           })
           if (receiptSha256 !== undefined) {
             const verifiedMatterId = host.getSubagentSeatBinding(sid)?.matterId ?? host.getMatterBySessionId(sid)?.matterId

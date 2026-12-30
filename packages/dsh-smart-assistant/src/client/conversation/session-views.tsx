@@ -166,10 +166,10 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       status === 'waiting' ? cabTag(t('待你确认', 'Needs review'), 'warn')
         : status === 'running' ? cabTag(t('办理中', 'Working'), 'run')
           : cabTag(t('已参与', 'Engaged'), 'ok')
-    const run = (work: Promise<unknown>): void => {
+    const run = (work: () => Promise<unknown>): void => {
       lock(() => {
         setErr(undefined)
-        return work.catch((e: unknown) => { setErr(fmtErr(e, lang)) })
+        return work().catch((e: unknown) => { setErr(fmtErr(e, lang)) })
       })
     }
     const openDeliverable = (dir: string, title: string, authorLabel?: string): void => {
@@ -187,7 +187,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         lang,
         onOpen: () => { openDeliverable(entry.item.dir, entry.item.title, entry.item.authorLabel) },
         onToggleGolden: (seatId) => {
-          run(store.growthOp({
+          run(() => store.growthOp({
             action: 'toggle-golden',
             dir: entry.item.dir,
             title: entry.item.title,
@@ -213,7 +213,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               testId: `dsha-view-golden-${item.dir}`,
               onToggle: () => {
                 const goldenSeatId = item.authorSeatId ?? item.contributorSeatIds?.[0]
-                run(store.growthOp({
+                run(() => store.growthOp({
                   action: 'toggle-golden',
                   dir: item.dir,
                   title: item.title,
@@ -437,7 +437,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                       readerTestId: 'dsha-rail-open-deliverable',
                     }),
                     d.status === 'interrupted'
-                      ? rBtn(t('已知悉', 'Dismiss'), () => { run(store.dismissDispatch(d.dispatchId)) }, { key: 'ack', disabled: busy })
+                      ? rBtn(t('已知悉', 'Dismiss'), () => { run(() => store.dismissDispatch(d.dispatchId)) }, { key: 'ack', disabled: busy })
                       : null,
                   ])}
                 </div>
@@ -452,9 +452,9 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               <span key="fn">{`📥 ${a.fileName}`}</span>,
               row([
                 rBtn(inboxDispatchLabel(state, lang), () => {
-                  run(store.inboxOp(a.id, 'dispatch').then((res) => { notifyInboxDispatched(ctx, state, res, activeSid, lang) }))
+                  run(() => store.inboxOp(a.id, 'dispatch').then((res) => { notifyInboxDispatched(ctx, state, res, activeSid, lang) }))
                 }, { key: 'analyze', pri: true, disabled: busy }),
-                rBtn(t('忽略', 'Dismiss'), () => { run(store.inboxOp(a.id, 'dismiss')) }, { key: 'dismiss', disabled: busy }),
+                rBtn(t('忽略', 'Dismiss'), () => { run(() => store.inboxOp(a.id, 'dismiss')) }, { key: 'dismiss', disabled: busy }),
               ], { key: 'acts' }),
             ], { key: a.id, style: { justifyContent: 'space-between' } }))),
         ) : null}

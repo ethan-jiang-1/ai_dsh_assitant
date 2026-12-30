@@ -253,14 +253,14 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
     const onErr = (e: unknown, holdMs?: number): void => { toastWarn(fmtErr(e, lang), holdMs ? { holdMs } : undefined) }
     const run = (
-      work: Promise<unknown> | (() => Promise<unknown>),
+      work: () => Promise<unknown>,
       okMsg: string,
       undo?: () => void,
       afterLoad?: (fresh: FileLoadMap | undefined) => void,
       conflictKey?: string,
     ): void => {
       lock(() =>
-        (typeof work === 'function' ? work() : work).then(async () => {
+        work().then(async () => {
           const fresh = await loadAll()
           afterLoad?.(fresh)
           toastOk(okMsg, undo ? { actions: [{ prefix: ' · ', label: t('撤销', 'Undo'), onClick: undo }] } : undefined)
@@ -679,9 +679,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const forgetEntry = (key: string, entry: ParsedMemoryEntry, matched?: MemoryProposalRecord): void => {
       if (matched?.status === 'applied') {
         if (isAppliedEditProposal(matched)) {
-          run(store.resolveMemoryProposal(matched.id, 'forget'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
+          run(() => store.resolveMemoryProposal(matched.id, 'forget'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
         } else {
-          run(store.resolveMemoryProposal(matched.id, 'revert'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
+          run(() => store.resolveMemoryProposal(matched.id, 'revert'), t('已忘掉这条记忆', 'Forgotten'), undefined, undefined, key)
         }
         return
       }
@@ -1132,7 +1132,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               }
             }), t('已确认记住', 'Saved to memory'))
           } else {
-            run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新约定', 'Accepted new rule'))
+            run(() => store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新约定', 'Accepted new rule'))
           }
         }}
       />,

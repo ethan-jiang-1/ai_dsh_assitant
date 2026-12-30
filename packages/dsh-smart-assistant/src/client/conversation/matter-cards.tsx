@@ -74,6 +74,7 @@ function useNativePendingQuestions(
 }
 
 interface ToolViewBlock {
+  callId?: string
   name?: string
   phase?: 'preparing' | 'start'
   kind?: 'tool-result'
@@ -176,7 +177,7 @@ function MatterCard({
   const status = isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active')
   const st = firstNativeQ != null && kv.reused !== 'true' ? ({ cls: 'warn', txt: t('等你拍板', 'Awaiting you') } as const) : baseSt
   const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
-  const runPending = (work: Promise<unknown>): void => { lock(() => work.catch((e: unknown) => { toastWarn(fmtErr(e, lang)) })) }
+  const runPending = (work: () => Promise<unknown>): void => { lock(() => work().catch((e: unknown) => { toastWarn(fmtErr(e, lang)) })) }
   const remoteUq = readOptionalService(ctx, 'remote.userQuestions') ?? (() => {
     try { return readOptionalService(ctx, 'remote')?.userQuestions } catch { return undefined }
   })()
@@ -197,16 +198,19 @@ function MatterCard({
       const custom = (uqCustom[`${pending.callId}:${q.id}`] ?? '').trim()
       return { id: q.id, selected: [...pickSelected(q, pending.callId)], ...(custom !== '' ? { custom } : {}) }
     })
-    runPending(remoteUq.answer(targetSid, pending.callId, { answers }).then((res) => {
-      if (!res.ok) throw new Error(res.error?.message ?? t('提交失败', 'Submit failed'))
-      if (res.value === false) void ctx.uiWorkspace?.openSession(targetSid)
-      else {
-        setUqSubmitted(prev => [...prev, pending.callId])
-        showCabinetToast(t('已发送你的决定，幕僚正在继续跟进。', 'Decision sent; assistant is continuing.'), { tone: 'success' })
-        return store.refresh(true)
-      }
-      return undefined
-    }))
+    runPending(() => {
+      if (remoteUq.answer == null) return Promise.resolve(undefined)
+      return remoteUq.answer(targetSid, pending.callId, { answers }).then((res) => {
+        if (!res.ok) throw new Error(res.error?.message ?? t('提交失败', 'Submit failed'))
+        if (res.value === false) void ctx.uiWorkspace?.openSession(targetSid)
+        else {
+          setUqSubmitted(prev => [...prev, pending.callId])
+          showCabinetToast(t('已发送你的决定，幕僚正在继续跟进。', 'Decision sent; assistant is continuing.'), { tone: 'success' })
+          return store.refresh(true)
+        }
+        return undefined
+      })
+    })
   }
   const visibleDelivDirs = matter != null ? matterDeliverableDirs(state, matter) : []
   const deliverableCards = matter != null && targetSid != null
@@ -367,6 +371,8 @@ export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClien
   }
 }
 
+interface MatterCardEntry { readonly key: string; readonly block: ToolViewBlock }
+
 function MatterTurnTailWithChat({
   ctx,
   store,
@@ -378,31 +384,31 @@ function MatterTurnTailWithChat({
   turnNum: number
   useChat: <T>(sel: (snap: ChatTurnSnapshot) => T) => T
 }): ReactElement | null {
-  const cacheRef = useRef<{ sig: string; blocks: readonly ToolViewBlock[] }>({ sig: '', blocks: [] })
-  const selector = (snap: ChatTurnSnapshot): readonly ToolViewBlock[] => {
-    const out: ToolViewBlock[] = []
+  const cacheRef = useRef<{ sig: string; entries: readonly MatterCardEntry[] }>({ sig: '', entries: [] })
+  const selector = (snap: ChatTurnSnapshot): readonly MatterCardEntry[] => {
+    const out: MatterCardEntry[] = []
     const sigParts: string[] = []
     for (const k of snap.locations?.getTurn?.(turnNum) ?? []) {
       const node = snap.nodes?.get?.(k)
       const root = (node?.kind === 'tool-call' || node?.kind === 'tool') ? node.data?.root : undefined
       if (root != null && (root.name === 'cabinet_open_matter' || root.call?.name === 'cabinet_open_matter')) {
         if (isNeedsChoiceResult(root)) continue
-        out.push(root)
-        sigParts.push(`${k}:${root.kind ?? root.phase ?? ''}:${resultText(root).length}`)
+        out.push({ key: typeof root.callId === 'string' && root.callId !== '' ? root.callId : k, block: root })
+        sigParts.push(`${k}:${root.callId ?? ''}:${root.kind ?? root.phase ?? ''}:${resultText(root).length}`)
       }
     }
     const sig = sigParts.join('|')
-    if (sig === cacheRef.current.sig) return cacheRef.current.blocks
-    cacheRef.current = { sig, blocks: out }
+    if (sig === cacheRef.current.sig) return cacheRef.current.entries
+    cacheRef.current = { sig, entries: out }
     return out
   }
-  const blocks = useChat(selector)
-  if (!blocks.length) return null
+  const entries = useChat(selector)
+  if (!entries.length) return null
   return (
     <div className={styles.turnMatters} data-testid="dsha-turn-matter-cards">
-      {blocks.map((block, i) => (
+      {entries.map(({ key, block }) => (
         <MatterCard
-          key={String(i)}
+          key={key}
           ctx={ctx}
           store={store}
           phase={block.kind === 'tool-result' ? 'result' : (block.phase ?? 'start')}

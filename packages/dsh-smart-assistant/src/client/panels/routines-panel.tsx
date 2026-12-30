@@ -65,6 +65,9 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     }, [refreshCommitments])
     const primary = findPrimarySeat(state)
     const routines = state.routines ?? []
+    const enabledSeats = state.manifest.seats.filter(s => !s.disabled)
+    const preservedSeatId = rseat !== '' && !enabledSeats.some(s => s.id === rseat) ? rseat : undefined
+    const preservedSeat = preservedSeatId !== undefined ? state.manifest.seats.find(s => s.id === preservedSeatId) : undefined
     const schedules = flattenSchedules(state)
     const openNativeSchedules = (): void => { openSchedulesPanel(ctx) }
     const openScheduleDetail = (item: { id: string; seatId: string; sessionId?: string; targetKind?: 'session' | 'new' }): void => {
@@ -273,7 +276,14 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             />,
             <select key="s" className={sharedStyles.cabIn} aria-label={t('负责幕僚', 'Owning advisor')} value={rseat} onChange={onVal(setRseat)}>
               <option value="">{t('默认主理人', 'Default primary')}</option>
-              {state.manifest.seats.filter(s => !s.disabled).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+              {preservedSeatId !== undefined ? (
+                <option value={preservedSeatId} disabled data-testid="dsha-routine-seat-original">
+                  {preservedSeat?.disabled === true
+                    ? t(`${preservedSeat.displayName}（已停用）`, `${preservedSeat.displayName} (disabled)`)
+                    : t(`${preservedSeatId}（席位缺失）`, `${preservedSeatId} (missing seat)`)}
+                </option>
+              ) : null}
+              {enabledSeats.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
             </select>,
             <select key="tr" className={sharedStyles.cabIn} aria-label={t('触发方式', 'Trigger')} value={rtrigger} onChange={onVal((v) => { setRtrigger(v as 'manual' | 'desk-inbox' | 'schedule') })}>
               <option value="manual">{t('手动触发', 'Manual')}</option>
@@ -370,22 +380,30 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             {routines.map((r) => {
               const rawSeat = r.seatId != null ? state.manifest.seats.find(s => s.id === r.seatId) : undefined
               const seatDisabled = rawSeat?.disabled === true
-              const seat = seatDisabled ? undefined : (rawSeat ?? primary)
+              const seatMissing = r.seatId != null && rawSeat === undefined
+              const seatUnavailable = seatDisabled || seatMissing
+              const seat = seatUnavailable ? undefined : (rawSeat ?? primary)
               const trigIcon = NIcon(r.trigger === 'schedule' ? 'Clock' : r.trigger === 'desk-inbox' ? 'DeliverDoc' : 'Think', 13)
               const trigText = fmtRoutineTrigger(r, lang)
               const reasonText = fmtRoutineReason(r, state, lang)
-              const disabledHint = seatDisabled ? t(`请先在「我的幕僚」启用 ${rawSeat.displayName}`, `Enable ${rawSeat.displayName} in My Team first`) : undefined
+              const disabledHint = seatDisabled
+                ? t(`请先在「我的幕僚」启用 ${rawSeat.displayName}`, `Enable ${rawSeat.displayName} in My Team first`)
+                : seatMissing
+                  ? t(`负责席位 ${r.seatId} 已不存在，请编辑该例程改用可用席位`, `Seat ${r.seatId} no longer exists; edit this routine to pick an available seat`)
+                  : undefined
               return card([
                 between([
                   <strong key="t" className={sharedStyles.f14}>{r.title}</strong>,
                   <NSwitch
                     key="sw"
                     data-testid={`dsha-routine-toggle-${r.id}`}
-                    checked={r.enabled && !seatDisabled}
-                    disabled={busyId != null || seatDisabled}
+                    checked={r.enabled && !seatUnavailable}
+                    disabled={busyId != null || seatUnavailable}
                     label={seatDisabled
                       ? t(`${rawSeat.displayName} 已停用，规则已暂停`, `${rawSeat.displayName} disabled; rule paused`)
-                      : r.enabled ? t(`暂停 ${r.title}`, `Pause ${r.title}`) : t(`开启 ${r.title}`, `Enable ${r.title}`)}
+                      : seatMissing
+                        ? t(`负责席位 ${r.seatId} 不存在，规则已暂停`, `Seat ${r.seatId} missing; rule paused`)
+                        : r.enabled ? t(`暂停 ${r.title}`, `Pause ${r.title}`) : t(`开启 ${r.title}`, `Enable ${r.title}`)}
                     onChange={(next) => { onToggle(r.id, next) }}
                   />,
                 ], { key: 'h' }),
@@ -396,8 +414,10 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                   </span>,
                   r.lastStatus === 'error' ? <span key="err">{nTag('danger', t('上次执行异常', 'Last run failed'))}</span> : null,
                   rawSeat && seatDisabled
-                    ? <span key="ds">{nTag('warning', t(`${rawSeat.displayName} 已停用 · 已暂停`, `${rawSeat.displayName} disabled · paused`))}</span>
-                    : seat ? <span key="st">{nTag('outline', `${seat.displayName} · ${tierBadge(seat.preset, lang)}`)}</span> : null,
+                    ? <span key="ds" data-testid={`dsha-routine-seat-disabled-${r.id}`}>{nTag('warning', t(`${rawSeat.displayName} 已停用 · 已暂停`, `${rawSeat.displayName} disabled · paused`))}</span>
+                    : seatMissing
+                      ? <span key="ms" data-testid={`dsha-routine-seat-missing-${r.id}`}>{nTag('warning', t(`席位 ${r.seatId} 已缺失 · 已暂停`, `Seat ${r.seatId} missing · paused`))}</span>
+                      : seat ? <span key="st">{nTag('outline', `${seat.displayName} · ${tierBadge(seat.preset, lang)}`)}</span> : null,
                 ], { key: 'r1', className: styles.wrapG4 }),
                 r.lastTrigger != null || r.sourceSessionId != null || r.sourceQuote != null ? row([
                   r.lastTrigger != null
@@ -428,7 +448,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                     smBtn('ghost', t('编辑', 'Edit'), () => { openEdit(r) }, tid(`dsha-routine-edit-${r.id}`, { key: 'ed', disabled: busyId != null })),
                     smBtn('ghost', t('删除', 'Delete'), () => { setConfirmDel({ id: r.id, title: r.title }) }, tid(`dsha-routine-del-${r.id}`, { key: 'del', disabled: busyId != null })),
                     smBtn('primary', busyId === r.id ? t('触发中…', 'Running…') : t('立即试跑', 'Run now'), () => { onRun(r.id) },
-                      tid(`dsha-routine-run-${r.id}`, { key: 'run', disabled: busyId != null || seatDisabled, ...(disabledHint != null ? { title: disabledHint } : {}) })),
+                      tid(`dsha-routine-run-${r.id}`, { key: 'run', disabled: busyId != null || seatUnavailable, ...(disabledHint != null ? { title: disabledHint } : {}) })),
                   ], { key: 'btns', className: styles.footBtns }),
                 ], { key: 'ft', className: styles.foot }),
               ], tid(`dsha-routine-card-${r.id}`, { key: r.id, ...(r.lastStatus === 'error' ? { className: styles.routineCardErr } : {}) }))

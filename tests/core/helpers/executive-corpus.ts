@@ -63,7 +63,8 @@ export const FINANCIAL_NUMBER_CASES: ReadonlyArray<{
   { label: '营收亿无空格', value: 500_000_000, printedText: '营收规模 5亿元', expression: '1000000000 / 2' },
   { label: '财务两位尾零', value: 300, printedText: '单价 ¥300.00', expression: '7500 / 25' },
   { label: '千分位两位尾零', value: 75_000, printedText: '总额 ¥75,000.00', expression: '(50000 + 25000) / 1' },
-  { label: '百分位尾零', value: 12.5, printedText: '占比 12.50%', expression: '25 / 2' },
+  // B4-P1-1 ratio convention: `12.50%` is the decimal 0.125 on both sides.
+  { label: '百分位尾零', value: 0.125, printedText: '占比 12.50%', expression: '25 / 200' },
   { label: '三位小数千分位', value: 1234.567, printedText: '精确单耗 1,234.567 元', expression: '1234.567' },
   { label: '零值两位尾零', value: 0, printedText: '余额 0.00 元', expression: '100 - 100' },
 ]

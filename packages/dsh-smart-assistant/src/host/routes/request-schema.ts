@@ -76,6 +76,28 @@ export function optStringArray(body: Record<string, unknown>, field: string): Va
   return { ok: true, value: raw as string[] }
 }
 
+/** Reject a non-undefined own value that is not a plain object whose values are all strings. */
+export function optStringRecord(
+  body: Record<string, unknown>,
+  field: string,
+): ValidationResult<Record<string, string> | undefined> {
+  const raw = Object.hasOwn(body, field) ? body[field] : undefined
+  if (raw === undefined) return { ok: true, value: undefined }
+  if (!isPlainRecord(raw)) return { ok: false, response: invalidRequest(`${field} must be an object of strings.`) }
+  const out = Object.create(null) as Record<string, string>
+  for (const key of Object.keys(raw)) {
+    const value = raw[key]
+    if (typeof value !== 'string') {
+      return { ok: false, response: invalidRequest(`${field}.${key} must be a string.`) }
+    }
+    if (key.trim() === '') {
+      return { ok: false, response: invalidRequest(`${field} keys must be non-empty item ids.`) }
+    }
+    out[key] = value
+  }
+  return { ok: true, value: out }
+}
+
 /** Validate multiple optional fields in order and return the first 400 response, if any. */
 export function checkOptionalFields(
   body: Record<string, unknown>,
@@ -86,6 +108,7 @@ export function checkOptionalFields(
     readonly numbers?: readonly string[]
     readonly objects?: readonly string[]
     readonly stringArrays?: readonly string[]
+    readonly stringRecords?: readonly string[]
   },
 ): Response | undefined {
   for (const field of spec.strings ?? []) {
@@ -110,6 +133,10 @@ export function checkOptionalFields(
   }
   for (const field of spec.stringArrays ?? []) {
     const res = optStringArray(body, field)
+    if (!res.ok) return res.response
+  }
+  for (const field of spec.stringRecords ?? []) {
+    const res = optStringRecord(body, field)
     if (!res.ok) return res.response
   }
   return undefined

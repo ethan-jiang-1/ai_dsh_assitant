@@ -25,6 +25,7 @@ import {
   NFileIcon, NIcon, NInlineEditor, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
   cabRow as row, cabStack as stack, cls, nTag, rdrBtn, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
 } from './primitives'
+import { mountedSid, readOptionalService } from './runtime'
 import sharedStyles from './shared.module.css'
 
 export { openSchedulesPanel, openSessionAndClose, openSpecialistTarget, openUntrustedConflict, safeOpenSession }
@@ -143,7 +144,7 @@ export function renderMatterPendingBlock(opts: {
   answers: Readonly<Record<string, string>>
   setAnswers: (fn: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => void
   testIdPrefix: string
-  run: (work: Promise<unknown>) => void
+  run: (work: () => Promise<unknown>) => void
 }): ReactElement | null {
   const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts
   const items = matter.pendingItems ?? []
@@ -159,20 +160,21 @@ export function renderMatterPendingBlock(opts: {
           'primary',
           tr('全部按默认确认', 'Confirm all defaults', lang),
           () => {
-            run((async () => {
-              // Preserve every answer the principal already typed; only unanswered rows fall
-              // through to the server-side default on the final bulk call.
-              let hasUnanswered = false
-              for (const item of items) {
-                const answer = (answers[`${matter.matterId}:${item.id}`] ?? '').trim()
-                if (answer !== '') {
-                  await store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, answer })
-                } else {
-                  hasUnanswered = true
-                }
-              }
-              if (hasUnanswered) await store.answerMatterPendingItems({ matterId: matter.matterId })
-            })())
+            // One batch request carries every typed answer; unanswered rows fall through to the
+            // server-side default, so the matter is woken for exactly one follow-up.
+            const batch: Record<string, string> = {}
+            for (const item of items) {
+              const answer = (answers[`${matter.matterId}:${item.id}`] ?? '').trim()
+              if (answer !== '') batch[item.id] = answer
+            }
+            const hasTyped = Object.keys(batch).length > 0
+            run(() => store.answerMatterPendingItems({
+              matterId: matter.matterId,
+              ...(hasTyped ? { answers: batch } : {}),
+            }).then(() => {
+              const prefix = `${matter.matterId}:`
+              setAnswers(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(prefix))))
+            }))
           },
           tid(`${testIdPrefix}-pending-all-${matter.matterId}`, { key: 'all', disabled: busy }),
         ),
@@ -196,7 +198,16 @@ export function renderMatterPendingBlock(opts: {
                 'outline',
                 tr('回复', 'Send', lang),
                 () => {
-                  run(store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, ...(val ? { answer: val } : {}) }))
+                  run(() => store.answerMatterPendingItems({
+                    matterId: matter.matterId,
+                    itemId: item.id,
+                    ...(val ? { answer: val } : {}),
+                  }).then(() => {
+                    setAnswers((prev) => {
+                      const { [k]: _answered, ...rest } = prev
+                      return rest
+                    })
+                  }))
                 },
                 tid(`${testIdPrefix}-pending-send-${item.id}`, { disabled: busy }),
               )}
@@ -424,30 +435,20 @@ export const archiveMatterWithToast = (
   lang: 'zh' | 'en',
   returnToPrimary = false,
 ): Promise<boolean> =>
-  store.closeMatter(matter.matterId).then(async () => {
+  store.closeMatter(matter.matterId).then((closed) => {
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
-    let archiveErr: unknown
-    if (typeof ctx.uiWorkspace?.archiveSession === 'function') {
-      try {
-        await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true })
-      } catch (e: unknown) {
-        archiveErr = e
-      }
-    }
     const undo = {
       label: tr('撤销', 'Undo', lang),
       onClick: () => { void restoreArchivedMatter(ctx, store, matter, lang, returnToPrimary) },
     }
-    if (archiveErr !== undefined) {
-      // Round-2 BUG-715: the matter is already closed (archived) — keep the Undo affordance
-      // instead of reporting a dead end.
-      toastWarn(tr(
-        `事项已结案，但会话归档失败：${fmtErr(archiveErr, lang)}`,
-        `Matter closed, but archiving the session failed: ${fmtErr(archiveErr, lang)}`,
-        lang,
-      ), { holdMs: 5500, actions: [undo] })
-      // BUG-518 contract: a failed archiveSession is not reported as success — but the closed
-      // matter still keeps its Undo affordance (Round-2 BUG-715).
+    // The host's `closeAndArchiveMatter` owns the workspace `archiveSession` call and must surface
+    // a failed native archive as `archiveWarning`; never show a green success in that case.
+    if (closed.archiveWarning !== undefined && closed.archiveWarning !== '') {
+      toastWarn(
+        tr(`已办完归档「${matter.title}」，但工作区会话归档未完成：${closed.archiveWarning}`,
+          `Archived "${matter.title}", but the workspace session archive failed: ${closed.archiveWarning}`, lang),
+        { holdMs: 6500, actions: [undo] },
+      )
       return false
     }
     toastOk(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), {
@@ -496,63 +497,66 @@ export const archiveReadyMattersBatch = async (
   activeSid?: string,
 ): Promise<number> => {
   if (matters.length === 0) return 0
+  const activeMatterId = activeSid == null ? undefined : matters.find(m => m.sessionId === activeSid)?.matterId
   const results = await Promise.allSettled(matters.map(async (m) => {
-    await store.closeMatter(m.matterId)
-    let archiveFailed = false
-    if (typeof ctx.uiWorkspace?.archiveSession === 'function') {
-      try {
-        await ctx.uiWorkspace.archiveSession(m.sessionId, { stopActivity: true })
-      } catch {
-        // Round-2 BUG-715: closeMatter already committed the archive — keep this matter in the
-        // undo set and surface the session-archive failure instead of dropping it as "failed".
-        archiveFailed = true
-      }
-    }
-    return { matter: m, archiveFailed }
+    const closed = await store.closeMatter(m.matterId)
+    return { matter: m, warning: closed.archiveWarning }
   }))
-  const succeeded: ArchivableMatter[] = []
-  let failedCount = 0
-  let archiveFailedCount = 0
-  for (const res of results) {
-    if (res.status === 'fulfilled') {
-      succeeded.push(res.value.matter)
-      if (res.value.archiveFailed) archiveFailedCount += 1
-    } else {
-      failedCount += 1
-    }
-  }
+  const settled = results.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []))
+  const succeeded = settled.map(r => r.matter)
+  const warnedCount = settled.filter(r => r.warning !== undefined && r.warning !== '').length
+  const failedCount = results.length - settled.length + warnedCount
   if (succeeded.length === 0) {
     toastWarn(tr('批量归档失败，请稍后重试。', 'Batch archive failed. Please try again.', lang))
     return 0
   }
-  const navigatedAway = activeSid != null && succeeded.some(m => m.sessionId === activeSid)
+  const navigatedAway = activeMatterId != null && succeeded.some(m => m.matterId === activeMatterId)
   if (navigatedAway) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
   const msg = failedCount > 0
     ? tr(`已归档 ${succeeded.length} 件，${failedCount} 件失败`, `Archived ${succeeded.length}, ${failedCount} failed`, lang)
     : tr(`已一键归档 ${succeeded.length} 件已交卷事项`, `Archived ${pluralEn(succeeded.length, 'ready matter', 'ready matters')}`, lang)
-  const fullMsg = archiveFailedCount > 0
-    ? tr(`${msg}（${archiveFailedCount} 件会话归档未完成，可撤销）`, `${msg} (${archiveFailedCount} session archive(s) incomplete — undoable)`, lang)
-    : msg
-  toastOk(fullMsg, {
+  const undo = {
+    label: tr('撤销全部', 'Undo all', lang),
+    onClick: () => {
+      void (async () => {
+        const undone = await Promise.allSettled(succeeded.map(m => unarchiveAndReopenMatter(ctx, store, m)))
+        const restored = new Set(succeeded.flatMap((m, i) => (undone[i]?.status === 'fulfilled' ? [m.matterId] : [])))
+        const restoreFailed = succeeded.length - restored.size
+        // Return to the matter the user was viewing only when that matter itself came back and
+        // the user has not navigated away from home during the undo window.
+        if (activeSid != null && activeMatterId != null && restored.has(activeMatterId) && stillOnHome(ctx, store)) {
+          safeOpenSession(ctx, activeSid, lang)
+        }
+        if (restoreFailed > 0) {
+          toastWarn(tr(`已恢复 ${restored.size} 件，${restoreFailed} 件失败`, `Restored ${restored.size}, ${restoreFailed} failed`, lang))
+        } else {
+          toastOk(tr(`已恢复 ${restored.size} 件事项`, `Restored ${pluralEn(restored.size, 'matter', 'matters')}`, lang))
+        }
+      })()
+    },
+  }
+  // Any failure (close or restore) is surfaced as a warning, never a green success toast.
+  if (failedCount > 0) toastWarn(msg, {
     holdMs: 6500,
-    actions: [{
-      label: tr('撤销全部', 'Undo all', lang),
-      onClick: () => {
-        void (async () => {
-          const undone = await Promise.allSettled(succeeded.map(m => unarchiveAndReopenMatter(ctx, store, m)))
-          const restoredCount = undone.filter(r => r.status === 'fulfilled').length
-          const restoreFailed = undone.length - restoredCount
-          if (navigatedAway && restoredCount > 0) safeOpenSession(ctx, activeSid, lang)
-          if (restoreFailed > 0) {
-            toastWarn(tr(`已恢复 ${restoredCount} 件，${restoreFailed} 件失败`, `Restored ${restoredCount}, ${restoreFailed} failed`, lang))
-          } else {
-            toastOk(tr(`已恢复 ${restoredCount} 件事项`, `Restored ${pluralEn(restoredCount, 'matter', 'matters')}`, lang))
-          }
-        })()
-      },
-    }],
+    actions: [undo],
+  })
+  else toastOk(msg, {
+    holdMs: 6500,
+    actions: [undo],
   })
   return succeeded.length
+}
+
+/** True while the user is still looking at the Lobby (home) rather than another matter or panel. */
+function stillOnHome(ctx: ClientContext, store: CabinetClientStore): boolean {
+  const primarySid = findPrimarySeat(store.getSnapshot())?.currentSessionId
+  if (primarySid == null) return false
+  if (ctx.layout?.panelInfo.getSnapshot().activePanelId != null) return false
+  const byId = readOptionalService(ctx, 'sessions')?.list?.getSnapshot().byId
+  const mainSid = (byId ? Object.entries(byId).find(([, v]) => (v?.retainedBy?.mainView ?? 0) > 0)?.[0] : undefined) ?? mountedSid(ctx)
+  if (mainSid != null && mainSid !== primarySid) return false
+  const surface = typeof document !== 'undefined' ? document.documentElement.dataset.dshaSurface : undefined
+  return surface == null || surface === 'lobby'
 }
 
 export const registerNavPanel = (ctx: ClientContext, id: string, body: SlotComponent, effectLabel: string): void => {

@@ -41,9 +41,9 @@ export interface DeliverableReadError {
 function validateBundleDir(dir: string): { readonly ok: true; readonly normalized: string } | DeliverableReadError {
   const trimmed = dir.trim().replace(/\/+$/u, '')
   const rel = asRelativePath(trimmed)
-  if (rel.kind !== 'ok') return { ok: false, reason: `invalid bundle directory: ${rel.reason}` }
+  if (rel.kind !== 'ok') return { ok: false, reason: `invalid bundle directory: ${rel.reason}`, errorCode: 'invalid' }
   if (!rel.value.startsWith(`${DELIVERABLES_ROOT}/`) || rel.value === DELIVERABLES_ROOT) {
-    return { ok: false, reason: `bundle directory must live under "${DELIVERABLES_ROOT}/"` }
+    return { ok: false, reason: `bundle directory must live under "${DELIVERABLES_ROOT}/"`, errorCode: 'invalid' }
   }
   return { ok: true, normalized: rel.value }
 }
@@ -89,14 +89,18 @@ function openBundleDirectory(
   const valid = validateBundleDir(dir)
   if (!valid.ok) return valid
   const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
-  if (opened.kind !== 'ok') return { ok: false, reason: `workspace unreadable (${opened.kind})` }
+  if (opened.kind !== 'ok') return { ok: false, reason: `workspace unreadable (${opened.kind})`, errorCode: 'unreadable' }
   const fs = opened.value
   const relDir = asRelativePath(valid.normalized)
-  if (relDir.kind !== 'ok') return { ok: false, reason: relDir.reason }
+  if (relDir.kind !== 'ok') return { ok: false, reason: relDir.reason, errorCode: 'invalid' }
   const listed = fs.list(relDir.value)
   if (listed.kind !== 'ok') {
     const detail = 'reason' in listed ? listed.reason : listed.kind
-    return { ok: false, reason: `bundle unavailable: ${detail}` }
+    return {
+      ok: false,
+      reason: `bundle unavailable: ${detail}`,
+      errorCode: listed.kind === 'absent' ? 'not_found' : listed.kind === 'escaped' ? 'escaped' : 'unreadable',
+    }
   }
   return { ok: true, fs, normalizedDir: valid.normalized, entries: listed.value }
 }
@@ -386,6 +390,30 @@ export function readCitedSource(
       return { ok: false, errorCode, reason: `cited source refused (${read.kind}): ${detail}` }
     }
     rawText = read.value
+  }
+  // B4-P1-3 P2: a plain-text source longer than the preview cap is windowed around the cited
+  // line so `:L6000` highlights instead of silently pointing past the truncated first 262 KB.
+  if (!isBinaryDocumentExtension(ext) && !OPAQUE_BINARY_EXTENSIONS.has(ext)
+    && parsed.highlightLines !== undefined && rawText.length > MAX_READ_CHARS) {
+    const allLines = rawText.split(/\r?\n/u)
+    const targetLine = parsed.highlightLines[0]
+    if (targetLine >= 1 && targetLine <= allLines.length) {
+      const start = Math.max(1, targetLine - 40)
+      const chosen: string[] = []
+      let chars = 0
+      for (let i = start - 1; i < allLines.length; i += 1) {
+        const line = allLines[i] ?? ''
+        if (chars + line.length + 1 > MAX_READ_CHARS) {
+          if (chosen.length === 0) chosen.push(line.slice(0, MAX_READ_CHARS))
+          break
+        }
+        chosen.push(line)
+        chars += line.length + 1
+      }
+      rawText = chosen.join('\n')
+      startLine = start
+      extractedTruncated = true
+    }
   }
   const bounded = truncateText(rawText)
   const highlightLines = binaryHighlight ?? parsed.highlightLines ?? locateHighlightLine(bounded.content, parsed.page, parsed.section)

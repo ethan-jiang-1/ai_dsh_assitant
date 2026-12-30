@@ -94,7 +94,10 @@ export async function setScheduleActive(
     action: 'update',
     patch: { active },
   })
-  return { updated: !('code' in res) }
+  if ('code' in res) {
+    throw new Error(`schedule ${active ? 'activate' : 'pause'} failed for ${id}: ${res.code}`)
+  }
+  return { updated: true }
 }
 
 /** Create a Host schedule targeting an existing seat Session. */

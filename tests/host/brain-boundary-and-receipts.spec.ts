@@ -449,8 +449,15 @@ describe('host verification-receipts.json entry validation invariants', () => {
       rows: [{ label: 'total', value: '100', ok: true }],
     })
     const saved = JSON.parse(readFileSync(receiptsPath, 'utf8')) as Record<string, Record<string, unknown>>
-    delete saved['deliverables/q4']!.fileName
-    writeFileSync(receiptsPath, JSON.stringify(saved, null, 2), 'utf8')
+    // New receipts are keyed `<relDir>::<fileName>`; move the row back to the legacy `relDir`
+    // key to prove backward-compatible reads of pre-multi-file ledgers.
+    const savedEntries = Object.entries(saved)
+    expect(savedEntries).toHaveLength(1)
+    const [savedKey, savedEntry] = savedEntries[0] ?? ['', {}]
+    expect(savedKey.startsWith('deliverables/q4::')).toBe(true)
+    const legacyEntry = { ...savedEntry }
+    delete legacyEntry.fileName
+    writeFileSync(receiptsPath, JSON.stringify({ 'deliverables/q4': legacyEntry }, null, 2), 'utf8')
     const matched = readMatchingHostVerificationReceipt(dataDir, 'deliverables/q4', docText)
     expect(matched?.seatId).toBe('finance')
   })

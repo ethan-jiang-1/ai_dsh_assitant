@@ -15,7 +15,8 @@
   - `shared/dream/`：DREAM 后台整理持久目录（`state.json`、`runs/`、`staging/`、`applies/`、`snapshots/`、`suppressions.json`、`journal.jsonl`），承接首槽补偿与闲置节流、8 断点崩溃恢复、注入预算 `75%` 门限计量与行级回退；模型侧全树禁读禁写。
 - **能力成长与溯源账本**：
   - `shared/growth-proposals.json` & `shared/growth-telemetry.json`：指令层（`skill`/避坑补丁/`rule`/`prune`）与资料入库（`knowledge`）待审提案及权威遥测账本（不写入会话插件事件）。提案状态机合法动作集三端单一共享：`pending` 可 `confirm`/`dismiss`，`applied` 仅 `revert`（`knowledge` 不可撤回），终态无动作，未知 kind 仅 `dismiss`，非法迁移返回 HTTP `409`。定制技能更新保留 `title`/`tiers`/`seats` 元数据；规则应用/撤回守 `200` 行 / `25 KB`；非主入口模型直调 `ingest_knowledge` 传 `scope: 'shared'` 返回 HTTP `403`。
-  - `shared/session-taint.json`、`shared/verification-receipts.json`、`shared/deliverable-provenance.json`：位于 `<deskDir>` 之外并受 `shared/*.json` 写保护。分别存会话污点、宿主复算验证收据、与核验绿标解耦的交付物归属协作台账（记录 1v1/分话题/子代理/核验者及关联 `matterIds`/`sourceSessionIds`）；交付列表缓存随回执、归属、快照与席位版本变化实时失效。
+  - `shared/session-taint.json`、`shared/verification-receipts.json`、`shared/deliverable-provenance.json`：位于 `<deskDir>` 之外并受 `shared/*.json` 写保护。分别存会话污点、宿主已验证回执（唯一可授 `host-recomputed` 的信任源，键 `<relDir>::<fileName>` 逐文件签发并向后兼容旧 `relDir` 键，持久化 `sourceFingerprints`；正文哈希或引用源变动即失效为 `receiptStale`）、与核验绿标解耦的交付物归属协作台账（记录 1v1/分话题/子代理/核验者及关联 `matterIds`/`sourceSessionIds`）；交付列表缓存随回执、归属、快照与席位版本变化实时失效。
+  - `shared/inbox-seen.json`：收件箱已分诊/忽略指纹账本（`SafeBoundaryFs`，LRU `500`，内容哈希指纹），供 `DeskInboxWatcher` 在重启、HMR 与工作台搬家后继续压制已处理文件，同时让未处理文件重新上浮。
 - **知识与机密资料**：
   - `shared/confidential/`：仅高密级席位可读。
   - `shared/knowledge/`：跨席只读知识集合（`index.yaml` 声明 `classification`/`trust`，经 `kb_search` 检索）。`scope: mount` 宿主目录须在校验期与解析期双过边界检查（禁文件系统根、`userHome` 及其祖先、`<dshHome>` 与 `sessions/`、`dataDir` 与 `shared/confidential/`、凭据段、OS 根与软链根），蓝图包禁止声明 mount；软链 `advisors/<id>/topics/` 不参与索引。
@@ -29,8 +30,8 @@
   - `audit/ifc-approvals.jsonl`：跨密级审批审计流水（`allowed-clean-query`、`asked`、`allowed-once`、`denied`、`frozen`）。
 
 ### 2. 干净工作台 `<deskDir>`（默认 `<cabinetHome>/desk/`，无工程 `AGENTS.md`）
-- `.cabinet-desk`（指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（`500ms` 防抖监听，搬家迁移文件并重绑）。
-- 交付包内自带的 `verification.json` 仅为席位自报材料（宿主回溯正文全量复算命中才标 `host-recomputed`，否则降级 `seat-declared`）；核验脚本仅校验存在性，宿主永不执行。
+- `.cabinet-desk`（指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（`500ms` 防抖 + `300ms` 两段采样确认 `(size, mtimeMs)` 稳定后才产出 `new`；`rawName === null` 防抖补扫、`fs.watch` 错误指数退避重绑、搬家迁移文件并重绑）。
+- 交付包内自带的 `verification.json` 永远是 `seat-declared`（F4=A 单一信任源），仅用于行展示与作者元信息；只有宿主 `verify_deliverable` 通过全部门禁并签发的 `shared/verification-receipts.json` 回执才可授 `host-recomputed`。核验脚本仅校验存在性，宿主永不执行。
 
 ## 二、声明式席位、主入口与安全克隆（Q2 / V3）
 

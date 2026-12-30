@@ -173,6 +173,17 @@ export function createReaderTabBody(
 
     const latest = useLatest({ target, loadDeliverable, delivInvalidate: delivReq.invalidate, sourceInvalidate: sourceReq.invalidate })
     const targetDir = target?.dir ?? ''
+    const delivMeta = targetDir === '' ? undefined : state.deliverables.find(d => d.dir === targetDir)
+    // Host verification state lives in the deliverable index, not in the bundle payload: watch the
+    // meta signature so an open reader refreshes when the body/receipt freshness changes underneath.
+    const delivMetaSig = delivMeta === undefined
+      ? ''
+      : [
+        delivMeta.verified === true ? 'verified' : 'unverified',
+        delivMeta.receiptStale === true ? 'stale' : 'fresh',
+        delivMeta.updatedAt,
+        delivMeta.verificationTrust ?? '',
+      ].join('|')
     // A target change or unmount drops pending citation reads. A same-target revision refresh
     // must keep one alive until the refresh either preserves or invalidates it by content.
     useEffect(() => { latest.current.sourceInvalidate() }, [targetDir, latest])
@@ -190,7 +201,7 @@ export function createReaderTabBody(
       const { delivInvalidate } = latest.current
       latest.current.loadDeliverable(tgt.dir, tgt, currentFile)
       return () => { delivInvalidate() }
-    }, [targetDir, tab.navigation.revision, latest])
+    }, [targetDir, tab.navigation.revision, delivMetaSig, latest])
 
     if (target == null || target.dir === '') {
       return (
@@ -233,7 +244,6 @@ export function createReaderTabBody(
       )
     }
 
-    const delivMeta = state.deliverables.find(d => d.dir === target.dir)
     const goldenActive = (state.growthTelemetry?.goldenDeliverables ?? []).some(g => g.dir === target.dir)
     const goldenSeatId = delivMeta?.authorSeatId ?? delivMeta?.contributorSeatIds?.[0]
     const toggleReaderGolden = (): void => {

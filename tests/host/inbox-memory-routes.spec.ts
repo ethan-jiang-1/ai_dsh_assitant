@@ -25,6 +25,7 @@ import {
   saveMemoryProposals,
 } from '../../packages/dsh-smart-assistant/src/core/index.ts'
 import { handlePinMemory } from '../../packages/dsh-smart-assistant/src/host/routes/brain-routes.ts'
+import { emitSyntheticSessionEvent } from './helpers/execute-tool.ts'
 import { postInbox, postMemoryItem, postMemoryProposal } from './helpers/route-test-calls.ts'
 import { bootRealWebStack, disposeRealWebStacks } from './helpers/real-web-stack.ts'
 
@@ -55,17 +56,19 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
     expect(h.roster.findEnabledInboxRoutine()?.id).toBe(inboxRoutine!.id)
 
     writeInboxFile(h, 'note-race.txt')
-    h.roster.scanInboxNow()
+    h.roster.scanInboxNow(true)
     const arrivals = h.roster.getInboxArrivals()
     expect(arrivals.length).toBe(1)
     const arrival = arrivals[0]!
     expect(arrival.status).toBe('new')
 
     let routineRuns = 0
+    let lastRun: Awaited<ReturnType<typeof h.roster.runRoutineNow>> | undefined
     const originalRun = h.roster.runRoutineNow.bind(h.roster)
     Reflect.set(h.roster, 'runRoutineNow', async (...args: Parameters<typeof originalRun>) => {
       routineRuns += 1
-      return originalRun(...args)
+      lastRun = await originalRun(...args)
+      return lastRun
     })
     try {
       const [r1, r2] = await Promise.all([
@@ -79,9 +82,35 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
       expect(routineRuns).toBe(1)
       expect(h.roster.getInboxArrivals().length).toBe(0)
 
+      // B4-P1-5: same-routine reentry is guarded while a dispatched run is pending/current;
+      // settle phase 1's run (as a real turn would) before exercising the retry path.
+      const runSessionId = lastRun?.sessionId
+      expect(runSessionId).toBeTruthy()
+      if (runSessionId !== undefined) {
+        const agent = h.ctx.agents.get(SessionId(runSessionId))
+        expect(agent).toBeDefined()
+        if (agent !== undefined) {
+          emitSyntheticSessionEvent(h.ctx, agent.session, {
+            type: 'user/message',
+            seq: agent.session.seq,
+            time: Date.now(),
+            data: {
+              content: [{ type: 'text', text: `[例行事务：${inboxRoutine?.title ?? ''}]\nhello race` }],
+              source: { kind: 'user' },
+            },
+          })
+          emitSyntheticSessionEvent(h.ctx, agent.session, {
+            type: 'turn/end',
+            seq: agent.session.seq,
+            time: Date.now(),
+            data: { reason: { kind: 'completed' } },
+          })
+        }
+      }
+
       // A failed dispatch must release the placeholder so the next attempt can still dispatch.
       writeInboxFile(h, 'note-retry.txt')
-      h.roster.scanInboxNow()
+      h.roster.scanInboxNow(true)
       const retryArrival = h.roster.getInboxArrivals().find(a => a.relativePath.endsWith('note-retry.txt'))
       expect(retryArrival).toBeDefined()
       let failOnce = true
@@ -107,7 +136,7 @@ describe('Round-4 R7: inbox dispatch concurrency', () => {
     expect(h.roster.findEnabledInboxRoutine()).toBeUndefined()
 
     writeInboxFile(h, 'note-primary-race.txt')
-    h.roster.scanInboxNow()
+    h.roster.scanInboxNow(true)
     const arrivals = h.roster.getInboxArrivals()
     expect(arrivals.length).toBe(1)
     const arrival = arrivals[0]!

@@ -55,6 +55,7 @@ export {
   documentPrintsNumber,
   extractDocumentNumbers,
   formatVerifiedNumber,
+  numbersMatchWithinTolerance,
 } from './verification-trust.ts'
 export type {
   DeclaredNumber,

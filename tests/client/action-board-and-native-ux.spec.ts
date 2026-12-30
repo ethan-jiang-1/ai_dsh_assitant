@@ -302,7 +302,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mCollapsed.unmount()
   })
 
-  it('Matter header sets warm surface, archives natively via uiWorkspace.archiveSession, and returns to primary', async () => {
+  it('Matter header sets warm surface, archives through the host-owned close route (no client archiveSession), and returns to primary', async () => {
     const posts: unknown[] = []
     const fetchFn: FetchLike = async (input, init) => {
       if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
@@ -337,14 +337,15 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(document.documentElement.dataset.dshaSurface).toBe('lobby')
     mUtilLobby.unmount()
 
-    // Matter sets data-dsha-surface="matter" and clicking Archive runs closeMatter + native archiveSession + returns to primary
+    // Matter sets data-dsha-surface="matter"; the close route is the single archive owner, so the
+    // client must not also call uiWorkspace.archiveSession.
     const mUtilMatter = mount(React.createElement(Util, { sessionId: 'sess-done' }))
     expect(document.documentElement.dataset.dshaSurface).toBe('matter')
     const archBtn = mUtilMatter.el.querySelector('[data-testid="dsha-header-archive-matter"]') as HTMLButtonElement
     expect(archBtn).not.toBeNull()
     await act(async () => { archBtn.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
     expect(posts).toEqual([{ action: 'close-and-archive', matterId: 'mtr-done' }])
-    expect(archivedNative).toEqual(['sess-done'])
+    expect(archivedNative).toEqual([])
     expect(opened.at(-1)).toBe('sess-chief')
     mUtilMatter.unmount()
   })
@@ -723,9 +724,10 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mRedir.unmount()
   })
 
-  it('/228/234/235: locks primary seat controls, passes stopActivity & surfaces archive error, aligns pendingQuestion view, and retains activeDispatches > 10', async () => {
+  it('/228/234/235: locks primary seat controls, closes matters through the host-owned archive route, aligns pendingQuestion view, and retains activeDispatches > 10', async () => {
     const archiveCalls: Array<{ sid: string; opts?: unknown }> = []
-    let failArchive = false
+    const matterPosts: Array<Record<string, unknown>> = []
+    let failClose = false
     const dispatches = Array.from({ length: 12 }, (_, idx) => ({
       dispatchId: `dsp-${String(idx + 1)}`,
       fromSeatId: 'chief',
@@ -738,6 +740,8 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }))
     const store = new CabinetClientStore(async (input, init) => {
       if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        matterPosts.push(JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown>)
+        if (failClose) return Response.json({ ok: false, error: 'close boom' }, { status: 500 })
         return Response.json({ ok: true, matter: { ...makeStatePayload().matters[2], status: 'archived' } })
       }
       return Response.json(makeStatePayload({
@@ -759,7 +763,6 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
         openSession: () => {},
         archiveSession: async (sid, opts) => {
           archiveCalls.push({ sid, opts })
-          if (failArchive) throw new Error('workspace/session-active')
         },
       },
     }
@@ -772,14 +775,17 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(pqTag?.className).toContain('warn')
     mHeroPq.unmount()
 
-    // BUG-228: header archive passes { stopActivity: true } and surfaces failure instead of swallowing
+    // BUG-228: header archive closes the matter on the host, which is the sole owner of the
+    // workspace archiveSession call (the client spy must stay unused on both success and failure).
     const Util = createHeaderUtility(ctx, store)
     const mUtil = mount(React.createElement(Util, { sessionId: 'sess-pq' }))
     await act(async () => { (mUtil.el.querySelector('[data-testid="dsha-header-archive-matter"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    expect(archiveCalls[0]).toEqual({ sid: 'sess-pq', opts: { stopActivity: true } })
-    failArchive = true
+    expect(matterPosts).toEqual([{ action: 'close-and-archive', matterId: 'mtr-pq' }])
+    expect(archiveCalls).toHaveLength(0)
+    failClose = true
     await act(async () => { (mUtil.el.querySelector('[data-testid="dsha-header-archive-matter"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    expect(archiveCalls).toHaveLength(2)
+    expect(matterPosts).toHaveLength(2)
+    expect(archiveCalls).toHaveLength(0)
     mUtil.unmount()
     clearCabinetToast()
 
@@ -1323,14 +1329,15 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     // BUG-536: KeyO is owned by the host 'open in app' command and must not be hijacked.
     expect(fireKey({ code: 'KeyO', metaKey: true, altKey: true }).defaultPrevented).toBe(false)
 
-    // Alt+Meta+A on an active matter delegates to archiveMatterWithToast (closeMatter + archiveSession)
+    // Alt+Meta+A on an active matter delegates to archiveMatterWithToast; the host close route
+    // owns the workspace archiveSession call, so the client must not mirror it again.
     activeSid = 'sess-done'
     await act(async () => {
       expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
       await Promise.resolve(); await Promise.resolve()
     })
     expect(posted.some(p => p.url.startsWith('api/cabinet.matter'))).toBe(true)
-    expect(posted.some(p => p.url === 'uiWorkspace.archive' && p.body === 'sess-done')).toBe(true)
+    expect(posted.some(p => p.url === 'uiWorkspace.archive' && p.body === 'sess-done')).toBe(false)
 
     // Alt+Meta+A on a Topic intercepts cleanly with its real title instead of falling through to DSH native dead toast
     clearCabinetToast()
@@ -1359,7 +1366,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('/400/424: coalesces overlapping refresh without stuck loading, survives double-archive error + reopen race, and parses cabinet_ask result fallback', async () => {
+  it('/400/424: coalesces overlapping refresh without stuck loading, leaves workspace archiving to the host + reopen race, and parses cabinet_ask result fallback', async () => {
     // BUG-399: overlapping markMatterSeen during refresh(false) must clear loading and schedule follow-up refresh
     let resolveGet1!: (r: Response) => void
     let resolveSeen!: (r: Response) => void
@@ -1384,8 +1391,9 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(store399.getSnapshot().loading).toBe(false)
     expect(store399.getSnapshot().deskDir).toBe('/tmp/desk-fresh')
 
-    // BUG-400: (a) archiveMatterWithToast switches to primary even if uiWorkspace.archiveSession throws;
-    // (b) reopen race is cancelled on newer nav
+    // BUG-400: (a) archiveMatterWithToast returns to primary after the host-owned close;
+    // the client no longer calls uiWorkspace.archiveSession, so a stale client failure cannot
+    // reject a successful close; (b) reopen race is cancelled on newer nav
     const reopenedCalls: string[] = []
     let resolveReopen!: (r: Response) => void
     const opened400: string[] = []
@@ -1410,8 +1418,9 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }
     const { archiveMatterWithToast } = await import('../../packages/dsh-smart-assistant/src/client/contract/cards')
     const okArch = await archiveMatterWithToast(ctx400, store400, makeStatePayload().matters[2]!, 'zh', true)
-    // BUG-518: the matter closes, but a failed archiveSession must not be reported as success.
-    expect(okArch).toBe(false)
+    // The host's closeAndArchiveMatter owns the workspace archive call and logs archive failure;
+    // the client's archiveSession stub is never invoked.
+    expect(okArch).toBe(true)
     expect(opened400).toEqual(['sess-chief'])
 
     const Board = createActionBoard(ctx400, store400) as React.FC<Record<string, unknown>>
@@ -2586,7 +2595,8 @@ describe('local time formatting and citation scroll target (BUG-430/432)', () =>
         ], 'en', 'sess-done-1')
       })
       expect(closedMatters).toEqual(['mtr-done-1', 'mtr-fail'])
-      expect(archivedSids).toContain('sess-done-1')
+      // The host's close route is the single archiveSession owner; the client must not double-call it.
+      expect(archivedSids).not.toContain('sess-done-1')
       expect(archivedSids).not.toContain('sess-fail')
 
       // BUG-724: actually click "Undo all" and assert only the succeeded matter is reopened.
@@ -2600,6 +2610,7 @@ describe('local time formatting and citation scroll target (BUG-430/432)', () =>
 
       // Direct helper Undo toast verification on archiveMatterWithToast & archiveTopicWithToast
       expect(await archiveMatterWithToast(ctx, store, { matterId: 'mtr-done-2', sessionId: 'sess-done-2', title: 'Ready Two' }, 'en', false)).toBe(true)
+      expect(archivedSids).not.toContain('sess-done-2')
       expect(await archiveTopicWithToast(ctx, store, { sid: 'sess-topic-live', title: 'Live Party Topic' }, 'en', false)).toBe(true)
 
       m.unmount()

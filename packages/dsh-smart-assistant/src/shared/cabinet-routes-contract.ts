@@ -215,6 +215,7 @@ export interface DeliverableVerificationWire {
   readonly rows: readonly DeliverableVerifyRowWire[]
   readonly trust?: 'host-recomputed' | 'seat-declared' | undefined
   readonly trustReason?: string | undefined
+  readonly receiptStale?: boolean | undefined
 }
 
 /** Shared refusal DTO mirroring `DeliverableReadError` in `core/verify/reader.ts`. */
@@ -877,6 +878,8 @@ export type MatterRouteRequest =
     readonly matterId: string
     readonly itemId?: string | undefined
     readonly answer?: string | undefined
+    /** Batch of typed answers keyed by pending-item id; unanswered items use the default plan. */
+    readonly answers?: Readonly<Record<string, string>> | undefined
   }
 
 export interface MatterRouteSuccessByAction {

@@ -115,7 +115,7 @@ function readZipEntries(
   buf: Buffer,
   accepts: (name: string) => boolean,
   budget: InflateBudget,
-): { readonly entries: ZipEntry[]; readonly corrupt: boolean } {
+): { readonly entries: ZipEntry[]; readonly corrupt: boolean; readonly budgetSkipped: readonly string[] } {
   // Locate End-of-Central-Directory signature (0x06054b50) scanning backwards
   const minOffset = Math.max(0, buf.length - 65557)
   let eocd = -1
@@ -125,18 +125,19 @@ function readZipEntries(
       break
     }
   }
-  if (eocd < 0) return { entries: [], corrupt: true }
+  if (eocd < 0) return { entries: [], corrupt: true, budgetSkipped: [] }
 
   const cdEntries = buf.readUInt16LE(eocd + 10)
   const cdOffset = buf.readUInt32LE(eocd + 16)
   if (cdEntries > 0 && (cdOffset + 46 > buf.length || buf.readUInt32LE(cdOffset) !== 0x02014b50)) {
-    return { entries: [], corrupt: true }
+    return { entries: [], corrupt: true, budgetSkipped: [] }
   }
   const entries: ZipEntry[] = []
+  const budgetSkipped: string[] = []
   let pos = cdOffset
 
   for (let i = 0; i < cdEntries && pos + 46 <= buf.length; i += 1) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50) return { entries, corrupt: true }
+    if (buf.readUInt32LE(pos) !== 0x02014b50) return { entries, corrupt: true, budgetSkipped }
     const method = buf.readUInt16LE(pos + 10)
     const compSize = buf.readUInt32LE(pos + 20)
     const declaredSize = buf.readUInt32LE(pos + 24)
@@ -158,6 +159,7 @@ function readZipEntries(
     if (method === 0) {
       if (slice.length > budget.remaining) {
         budget.exceeded = true
+        budgetSkipped.push(name)
       } else {
         data = slice
         budget.remaining -= slice.length
@@ -166,15 +168,17 @@ function readZipEntries(
       // Trust the central directory only as a cheap pre-check; `maxOutputLength` is the real guard.
       if (declaredSize > MAX_INFLATED_ENTRY_BYTES || declaredSize > budget.remaining) {
         budget.exceeded = true
+        budgetSkipped.push(name)
         continue
       }
       data = inflateWithinBudget(slice, budget)
+      if (data === undefined) budgetSkipped.push(name)
     } else {
       continue
     }
     if (data !== undefined && (data.length > 0 || compSize === 0)) entries.push({ name, data })
   }
-  return { entries, corrupt: false }
+  return { entries, corrupt: false, budgetSkipped }
 }
 
 const NAMED_XML_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
@@ -284,6 +288,16 @@ interface ZipExtractResult {
   readonly omittedCells?: number
   /** Set when a cell reference is outside OOXML's XFD ceiling, reported separately from ZIP damage. */
   readonly columnOverflow?: { readonly ref: string; readonly limit: number }
+  /** Fail-closed extraction error (e.g. the shared-strings table exceeded the decompression budget). */
+  readonly error?: string
+}
+
+/**
+ * Cell/paragraph text may embed raw CR/LF (Alt+Enter, `&#10;`). Collapse them into single spaces
+ * so one logical row stays one `L<n>:` line and line numbering never drifts.
+ */
+function foldEmbeddedNewlines(text: string): string {
+  return text.replace(/[\r\n]+/gu, ' ')
 }
 
 function stripPhoneticRuns(xml: string): string {
@@ -300,7 +314,7 @@ function extractDocxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
   const lines: string[] = []
   for (const para of paragraphs) {
     const runs = extractXmlElements(para, 'w:t').map(el => decodeXmlEntities(el.body))
-    const line = runs.join('').trim()
+    const line = foldEmbeddedNewlines(runs.join('')).trim()
     if (line !== '') lines.push(line)
   }
   return { lines, corrupt: false }
@@ -316,9 +330,9 @@ function extractPptxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
     const xml = slide.data.toString('utf8')
     const paras = xml.split(/<\/a:p>/i)
     for (const p of paras) {
-      const text = extractXmlElements(p, 'a:t')
+      const text = foldEmbeddedNewlines(extractXmlElements(p, 'a:t')
         .map(el => decodeXmlEntities(el.body))
-        .join('')
+        .join(''))
         .trim()
       if (text !== '') lines.push(text)
     }
@@ -355,6 +369,15 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
   )
   if (zip.corrupt) return { lines: [], corrupt: true }
   const entries = zip.entries
+  // A truncated shared-strings table would make `sharedStrings[index]` undefined and leak raw
+  // numeric indices as cell values; fail closed instead of emitting wrong data.
+  if (zip.budgetSkipped.includes('xl/sharedStrings.xml')) {
+    return {
+      lines: [],
+      corrupt: false,
+      error: 'XLSX sharedStrings.xml exceeded the decompression budget; refusing to emit truncated cell values',
+    }
+  }
   const sharedStringsXml = entries.find(e => e.name === 'xl/sharedStrings.xml')?.data.toString('utf8') ?? ''
   // BUG-368: keep self-closing `<si/>` so subsequent sharedStrings indices never shift left.
   const sharedStrings = extractXmlElements(sharedStringsXml, 'si', { includeSelfClosing: true }).map(si =>
@@ -396,10 +419,24 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
         let val = ''
         if (vMatch !== undefined) {
           const raw = vMatch.body.trim()
-          val = isShared ? (sharedStrings[Number(raw)] ?? raw) : decodeXmlEntities(raw)
+          if (isShared) {
+            const shared = sharedStrings[Number(raw)]
+            if (shared === undefined) {
+              // Never leak the shared-string TABLE INDEX as if it were the cell value.
+              return {
+                lines: [],
+                corrupt: false,
+                error: 'XLSX shared strings table is missing or truncated; refusing to emit raw string indices as cell values',
+              }
+            }
+            val = shared
+          } else {
+            val = decodeXmlEntities(raw)
+          }
         } else if (inlineRuns.length > 0) {
           val = inlineRuns.map(t => decodeXmlEntities(t.body)).join('')
         }
+        val = foldEmbeddedNewlines(val)
         if (val !== '') {
           if (cellBudget > 0) {
             rowCells.set(targetIdx, val)
@@ -438,7 +475,7 @@ function extractPdfTextFromBlock(body: string): string[] {
   const opRe = /(\[(?:[^\[\]()\\]|\\.|\((?:[^()\\]|\\.)*\))*\]\s*TJ|\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|"))/g
   for (const m of body.matchAll(opRe)) {
     if (m[2] !== undefined) {
-      const text = unescapePdfString(m[2]).trim()
+      const text = foldEmbeddedNewlines(unescapePdfString(m[2])).trim()
       if (text !== '') out.push(text)
     } else {
       const arr = m[1] ?? ''
@@ -450,7 +487,7 @@ function extractPdfTextFromBlock(body: string): string[] {
           combined += ' '
         }
       }
-      const trimmed = combined.trim()
+      const trimmed = foldEmbeddedNewlines(combined).trim()
       if (trimmed !== '') out.push(trimmed)
     }
   }
@@ -467,13 +504,14 @@ function hasValidZlibHeader(rawBuf: Buffer): boolean {
 function extractPdfLines(buf: Buffer, budget: InflateBudget): string[] {
   const latin = buf.toString('latin1')
   const chunks: string[] = []
-  const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g
+  // Relaxed `endstream`: some producers omit the newline before it, so accept both forms.
+  const streamRe = /stream\r?\n([\s\S]*?)endstream/g
   const textBlobs: string[] = []
   let sawStreams = false
   for (const m of latin.matchAll(streamRe)) {
     sawStreams = true
     const start = m.index + m[0].indexOf('\n') + 1
-    const rawStr = m[1] ?? ''
+    const rawStr = (m[1] ?? '').replace(/\r?\n$/u, '')
     const rawBuf = buf.subarray(start, start + rawStr.length)
     const objMarker = latin.lastIndexOf('obj', m.index)
     const dictStart = objMarker >= 0 && m.index - objMarker <= 1024 ? objMarker : Math.max(0, m.index - 1024)
@@ -554,14 +592,30 @@ export function extractDocumentLines(canonicalPath: string): DocumentLinesResult
   const budget = createInflateBudget()
 
   if (TEXT_EXTENSIONS.has(ext) || ext === '') {
-    const text = boundary.readText(rel)
-    if (text.kind !== 'ok') throw new Error(describeFailure(text) ?? `cannot read ${canonicalPath}`)
-    return {
-      ok: true,
-      path: canonicalPath,
-      format: 'text',
-      lines: text.value.split(/\r?\n/),
-      budgetExceeded: false,
+    try {
+      const text = boundary.readText(rel)
+      if (text.kind !== 'ok') {
+        return {
+          ok: false,
+          path: canonicalPath,
+          format: 'text',
+          error: describeFailure(text) ?? `cannot read ${canonicalPath}`,
+        }
+      }
+      return {
+        ok: true,
+        path: canonicalPath,
+        format: 'text',
+        lines: text.value.split(/\r?\n/),
+        budgetExceeded: false,
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        path: canonicalPath,
+        format: 'text',
+        error: `cannot read ${canonicalPath}: ${err instanceof Error ? err.message : String(err)}`,
+      }
     }
   }
   if (ext === '.docx' || ext === '.xlsx' || ext === '.pptx') {
@@ -577,6 +631,9 @@ export function extractDocumentLines(canonicalPath: string): DocumentLinesResult
           : extractPptxLines(buf, budget)
       if (zipRes.corrupt) {
         return { ok: false, path: canonicalPath, format, error: `Corrupt or invalid ${format.toUpperCase()} ZIP archive` }
+      }
+      if (zipRes.error !== undefined) {
+        return { ok: false, path: canonicalPath, format, error: zipRes.error }
       }
       if (zipRes.columnOverflow !== undefined) {
         return {

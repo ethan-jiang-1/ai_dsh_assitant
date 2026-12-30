@@ -60,10 +60,11 @@
   - 仅主人逐字原话标 `origin: user-explicit`；主理人引申须写 `synthesis` 并显式分离「原话 / 引申」（`model-synthesis`）。
   - 同标题或命中 `replaces` 与既有口径冲突时不静默覆盖；外源污点会话强制冻结进 `shared/conflicts.json` 待人二选一。
   - 休眠综合只消费 `status === 'applied'` 提案、跳过非直接用户发言，保留 `untrustedContext`/`confidentialContext`（禁涉密升入 `shared`），跨席一致性检测排除 `cabinet-sealed`/`confidential`。
-- **确定性核验与可信度分级**：
+- **确定性核验与可信度分级（单一信任源）**：
   - `verify_deliverable` 的 `script` 只接受纯解析受限算式（零 `eval`/`Function`）或随包脚本文件名（仅校验存在、不执行）；散文与缺文件直接判红。
-  - 席位自写 `verification.json` 逐条回溯正文：全量命中且由宿主表达式复算（`recomputed === declared`）才标 `host-recomputed` 并签发回执（script-file 条目不发回执），否则降级 `seat-declared`（「席位自报，未经宿主复算」）并附原因。
-  - 负金额 `-¥500` / `-$500` / `－500` 视为负数，中文 `万`/`亿` 容差相对 `1e-9`；DOCX/XLSX XML 匹配保偏移并接受任意命名空间前缀；`startLine > 1` 的 `maxChars` 截断须报 `truncated: true`。
+  - **只有宿主回执可授 `host-recomputed`**：`verify_deliverable` 全门通过后由宿主写入 `<cabinetHome>/shared/verification-receipts.json` 的回执是唯一绿标来源（script-file 条目不签回执）；桌面自写 `verification.json` 永远是 `seat-declared`，仅用于行展示与作者元信息，不再以算术复算晋级，也不得绕过引用/链接/结构/新鲜度/伴生核验器。
+  - **回执按文件签发且防篡改/防源漂移**：键为 `deliverables/<slug>::<fileName>`（向后兼容读旧 `relDir` 键），并持久化被引用源文件 `sourceFingerprints`（`{ path, sha256 }`）。正文 SHA-256 失配、或任一引用源文件被改/被删，回执立即失效并标 `receiptStale: true`（原因「正文已变动，原宿主核验回执已失效」/「底层引用数据源已变动」）；存在历史回执时严禁回落 `verification.json` 掩盖篡改。
+  - 负金额 `-¥500` / `-$500` / `－500` 视为负数；量级/比例统一口径：`%` ×0.01、`‰` ×0.001、`bp`/`bps` ×0.0001、`万` ×10,000、`亿` ×100,000,000。非乘数复合中文单位（`百分点`/`千克`/`千米`/`千瓦`/`千伏`/`千赫`/`千焦`/`千卡`/`千字节`/`兆瓦`/`兆赫`/`兆字节`）保留原值而非误判为乘数；月/日 token 限定 `1..12` / `1..31`，不吞账期、租期等期限数字。算术门与正文取数共用同一容差（`numbersMatchWithinTolerance`：零值/符号隔离 + 相对 `1e-9`）；DOCX/XLSX/PDF 单元格内换行折叠为空格以保持逻辑行 1:1，XLSX 字符串表超解压预算 fail-closed（绝不把共享字符串下标吐作单元格值），不可读文本返回 `{ ok: false, error }` 而非未捕获异常；`startLine > 1` 的 `maxChars` 截断须报 `truncated: true`。
 - **后台巩固与异步防循环**：
   - `45s` 后台无工具巩固仅提取直接人类原话；无 `contradicts` 的自动 rewrite 冻结进 `shared/conflicts.json`；delete/rewrite 仅作用 bullet 行不删 `#` 标题。
   - 记忆清洗拦截 Unicode `Cf` 不可见字符与 protocol-relative IP URL；`[delete]` 裁决仅删冻结 `existingClaim`；DREAM `cancel` 删 staging、`ABORTED` 中断不被 staging 复活；租约校验 generation/expiresAt/activeRunId；强回滚恢复 beforeSnapshot；外源可选提案需二次确认。

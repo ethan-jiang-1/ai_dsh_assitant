@@ -770,6 +770,8 @@ export class MatterCoordinator {
     readonly matterId: string
     readonly itemId?: string
     readonly answer?: string
+    /** Batch form: itemId→typed answer, applied with defaults and clearing all pending items once. */
+    readonly answers?: Readonly<Record<string, string>>
   }): Promise<MatterRecord> {
     if (this.pendingAnswerInFlight.has(input.matterId)) {
       throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} pending-item answer is already in flight.`)
@@ -805,6 +807,7 @@ export class MatterCoordinator {
           const plan = planAnswerMatterPendingItems(cur, {
             ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
             ...(input.answer !== undefined ? { answer: input.answer } : {}),
+            ...(input.answers !== undefined ? { answers: input.answers } : {}),
             hasActiveQuestion: this.hasActiveQuestion(matter.sessionId),
             now,
           })
@@ -1371,6 +1374,7 @@ export class MatterCoordinator {
       }
     }
 
+    let archiveWarning: string | undefined
     const { record: archived, didArchive } = await host.writeQueue.run('matters:all', async () => {
       const committed = this.mutateMatter(matterId, (latest) => {
         const archivedNow = opts?.requireWorkspaceArchived === true
@@ -1389,7 +1393,8 @@ export class MatterCoordinator {
         if (opts?.skipWorkspaceArchive !== true) {
           const sid = SessionId(latestRecord.sessionId)
           await this.ctx.workspaceRegistry.archiveSession(sid, { stopActivity: true }).catch((err: unknown) => {
-            this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+            archiveWarning = err instanceof Error ? err.message : String(err)
+            this.log.warn(`archiveSession failed for matter ${matterId}: ${archiveWarning}`)
           })
         }
       }
@@ -1400,7 +1405,9 @@ export class MatterCoordinator {
         this.log.warn(`sleep synthesis failed on matter archive ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
       })
     }
-    return archived
+    // T12: the host is the sole archive owner, so it must surface a failed native archive to the
+    // caller instead of hiding it in a log while the client shows a green success toast.
+    return archiveWarning === undefined ? archived : { ...archived, archiveWarning }
   }
 
   async reopenMatter(matterId: string, opts?: { readonly skipWorkspaceUnarchive?: boolean }): Promise<MatterRecord> {

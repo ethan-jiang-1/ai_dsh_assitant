@@ -244,7 +244,17 @@ export function useBusyLock(): readonly [boolean, (fn: () => Promise<unknown>) =
       : null
     lock.current = true
     setBusy(true)
-    void fn().finally(() => {
+    // The thunk runs only after the synchronous lock is held; callers can therefore create their
+    // RPC inside it without a double-click slipping a second request ahead of the guard.
+    let work: Promise<unknown>
+    try {
+      work = fn()
+    } catch (e: unknown) {
+      work = Promise.reject(e instanceof Error ? e : new Error(String(e)))
+    }
+    // Rejection is handled here so a forgotten catch (or a synchronously throwing thunk) misses
+    // no handler; callers that own error feedback attach their own catch to the returned work.
+    void work.catch(() => undefined).then(() => {
       lock.current = false
       setBusy(false)
       // Disabling the focused button moves focus to <body>. Restore it once the control is

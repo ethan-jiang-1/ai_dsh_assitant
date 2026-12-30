@@ -16,7 +16,7 @@ import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { readJsonBody, routeErr, typedJsonRes } from './shared.ts'
 import { checkOptionalFields } from './request-schema.ts'
-import { resolveSafeInboxFile } from './workflow-routes.ts'
+import { isInboxDirectory, resolveSafeInboxFile } from './workflow-routes.ts'
 
 /**
  * Strictly parse optional target scope / collection / classification overrides from an HTTP ingest body.
@@ -251,7 +251,12 @@ export async function handleGrowth(
     // `tryClaimInboxArrival` lock.
     roster.scanInboxNow()
     const arrival = roster.findInboxArrival(inboxId)
-    if (arrival === undefined) return routeErr('Inbox arrival not found.', 404, 'inbox_not_found')
+    if (arrival === undefined) {
+      if (!isInboxDirectory(host.deskDir)) {
+        return routeErr('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
+      }
+      return routeErr('Inbox arrival not found.', 404, 'inbox_not_found')
+    }
     const fileCanonical = resolveSafeInboxFile(host.deskDir, arrival.relativePath)
     if (fileCanonical === undefined) {
       return routeErr('Inbox file escapes <deskDir>/inbox boundary.', 403, 'inbox_escaped')
@@ -259,12 +264,12 @@ export async function handleGrowth(
     if (arrival.status !== 'new') {
       return routeErr(`Inbox file was already ${arrival.status}; refusing to ingest twice.`, 409, 'inbox_already_handled')
     }
-    if (!roster.tryClaimInboxArrival(arrival.id)) {
+    if (!roster.tryClaimInboxArrival(arrival.relativePath)) {
       return routeErr('Inbox file is already being handled.', 409, 'inbox_already_handled')
     }
     const primary = resolvePrimarySeat(host.getManifest())
     if (primary === undefined) {
-      roster.releaseInboxArrival(arrival.id)
+      roster.releaseInboxArrival(arrival.relativePath)
       return routeErr('No primary seat found.', 400)
     }
     try {
@@ -295,7 +300,7 @@ export async function handleGrowth(
         inboxArrivals: roster.getInboxArrivals(),
       })
     } finally {
-      roster.releaseInboxArrival(arrival.id)
+      roster.releaseInboxArrival(arrival.relativePath)
     }
   }
 

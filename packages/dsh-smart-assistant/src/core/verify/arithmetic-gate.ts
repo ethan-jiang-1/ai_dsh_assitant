@@ -15,6 +15,7 @@
  */
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import type { Figure, FigureTotal } from '../types.ts'
+import { numbersMatchWithinTolerance } from './verification-trust.ts'
 
 export type { Figure, FigureTotal } from '../types.ts'
 
@@ -131,13 +132,14 @@ export function evaluateArithmeticExpression(expression: string): number | undef
   }
 }
 
-/** Allowed distance between a recomputed and a declared number: relative 1e-9, floored at 1e-9. */
+/** Display/failure-message tolerance mirroring {@link numbersMatchWithinTolerance}: relative 1e-9, no floor. */
 function toleranceFor(expected: number): number {
-  return Math.max(Math.abs(expected) * 1e-9, 1e-9)
+  return Math.abs(expected) * 1e-9
 }
 
 function nearEnough(actual: number, expected: number): boolean {
-  return Math.abs(actual - expected) <= toleranceFor(expected)
+  // Single tolerance source with the reader's number cross-check (strict zero/sign isolation).
+  return numbersMatchWithinTolerance(actual, expected)
 }
 
 /**

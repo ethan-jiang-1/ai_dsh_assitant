@@ -357,6 +357,8 @@ export interface MatterRecord {
   readonly pendingQuestion?: boolean
   /** Status immediately before archiving so `reopenMatter` restores delivered vs turned accurately (BUG-222). */
   readonly archivedFromStatus?: Exclude<MatterStatus, 'archived'>
+  /** Transient close-and-archive warning when the native workspace archive call failed (never persisted). */
+  readonly archiveWarning?: string
 }
 
 export type RoutineTriggerKind = 'schedule' | 'desk-inbox' | 'manual'

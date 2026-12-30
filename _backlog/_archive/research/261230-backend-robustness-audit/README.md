@@ -5,10 +5,10 @@ opened: 2026-12-30
 
 # 底层逻辑健壮性审计：按用户故事四边界逐项敲打
 
-> 状态：已定性 ｜ 立题：2026-12-30
+> 状态：已定性 ｜ 立题：2026-12-30 ｜ 归档：2026-12-31
 > 问题：在 UI/UX 趋稳后，支撑它的底层工作流、安全隔离、记忆/成长与核验/同步逻辑在真实与对抗用户故事下是否健壮？存在哪些经源码证实的漏洞与结构性隐患？如何归并成高信心的 L1 调整/重构方案？
-> 消费者：[261230 后端健壮性审计与重构落地卡](../../issues/261230-backend-robustness-user-story-audit.md)
-> 产出的卡：[261230 后端健壮性审计与重构落地卡](../../issues/261230-backend-robustness-user-story-audit.md)
+> 历史消费者：[261230 后端健壮性审计与重构落地卡](../../settled_issues/261230-backend-robustness-user-story-audit.md)
+> 产出的卡：[261230 后端健壮性审计与重构落地卡](../../settled_issues/261230-backend-robustness-user-story-audit.md)
 > 结论：完成四边界对抗读码审计（10 项去重 P0 + 28+ 项 P1/P2 及稳固基线），归并为四条 L1 重构轨道与四波垂直定论（T1–T12）：Wave 1（安全底线：`tool-subagent-control` 物理移除与硬红线、`cabinet_ask` 正向污点传导、蓝图包白名单与 `deskDir` 校验、`cabinet_calc` 跨 realm 隔离与异步无阻塞化）；Wave 2（运行态生命周期，已拍板 F1=A 搬家后归档重开透明迁新会话、F2=A 接入 DSH 0.3.0 原生冷恢复 `sendMessage`、无环锁序与 HMR/CAS 收口）；Wave 3（数据/记忆/成长，已拍板 F3=A 提升冻结快照预算至 `18_000` 并预留核心记忆头、`ingest_knowledge` 污点与防自动落盘、活记忆/冲突/撤销与 DREAM 原子发布）；Wave 4（核验/读取/同步，已拍板 F4=A 单一信任源——仅宿主 `verify_deliverable` 回执可授 `host-recomputed`，`verification.json` 永远为 `seat-declared`，同时收口文档解析、例程孤儿日程/Inbox 持久与前端惰性防连击原语）。
 
 ## 材料

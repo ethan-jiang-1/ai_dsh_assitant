@@ -111,6 +111,8 @@ export function planAnswerMatterPendingItems(
   input: {
     readonly itemId?: string
     readonly answer?: string
+    /** Batch form: typed answers keyed by pending-item id; clears ALL pending items in one plan. */
+    readonly answers?: Readonly<Record<string, string>>
     readonly hasActiveQuestion: boolean
     readonly now: string
   },
@@ -134,7 +136,17 @@ export function planAnswerMatterPendingItems(
       message: `Matter ${current.matterId} has no pending items to answer.`,
     }
   }
-  const curRemaining = curTarget !== undefined ? curItems.filter(item => item.id !== input.itemId) : []
+  const batchAnswers = input.itemId === undefined ? input.answers : undefined
+  if (batchAnswers !== undefined) {
+    for (const key of Object.keys(batchAnswers)) {
+      if (!curItems.some(item => item.id === key)) {
+        return { ok: false, status: 404, message: `Pending item not found: ${key}` }
+      }
+    }
+  }
+  const curRemaining = batchAnswers !== undefined
+    ? []
+    : (curTarget !== undefined ? curItems.filter(item => item.id !== input.itemId) : [])
   const didClearAll = curRemaining.length === 0
   const answer = input.answer?.trim() ?? ''
   const heading = curTarget !== undefined
@@ -142,7 +154,15 @@ export function planAnswerMatterPendingItems(
     : '[专事待决项回复] 我确认下列待决项按你的建议默认方案全部推进，不需要再逐项等我拍板：'
   const followupLines = curTarget !== undefined
     ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
-    : [heading, ...curItems.map((item, index) => `${String(index + 1)}. ${item.label}`)]
+    : batchAnswers !== undefined
+      ? [
+        heading,
+        ...curItems.map((item, index) => {
+          const typed = batchAnswers[item.id]?.trim() ?? ''
+          return `${String(index + 1)}. ${item.label}：${typed !== '' ? typed : '按你的建议默认方案处理，继续推进。'}`
+        }),
+      ]
+      : [heading, ...curItems.map((item, index) => `${String(index + 1)}. ${item.label}`)]
   return {
     ok: true,
     nextMatter: {

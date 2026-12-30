@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
-/** Round-2 R5 (BUG-715, BUG-723): reversible archive partial-failure and toast queue isolation. */
+/**
+ * Round-2 R5 (BUG-715, BUG-723): reversible archive and toast queue isolation.
+ * Wave 4 T12: the host close route is the single `archiveSession` owner (client keeps only
+ * closeMatter + Undo), and batch Undo warns on any failed restore.
+ */
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -53,7 +57,7 @@ function payload(matters: readonly TestMatter[]) {
   }
 }
 
-function setup(initial: readonly TestMatter[]) {
+function setup(initial: readonly TestMatter[], opts: { readonly archiveWarning?: string } = {}) {
   let current = initial.map(m => ({ ...m }))
   const closed: string[] = []
   const reopened: string[] = []
@@ -66,7 +70,14 @@ function setup(initial: readonly TestMatter[]) {
       if (body.action === 'close-and-archive') {
         closed.push(matterId)
         current = current.map(m => (m.matterId === matterId ? { ...m, status: 'archived' } : m))
-        return Response.json({ ok: true, matter: current.find(m => m.matterId === matterId), matters: current })
+        const closedMatter = current.find(m => m.matterId === matterId)
+        return Response.json({
+          ok: true,
+          matter: closedMatter !== undefined && opts.archiveWarning !== undefined
+            ? { ...closedMatter, archiveWarning: opts.archiveWarning }
+            : closedMatter,
+          matters: current,
+        })
       }
       if (body.action === 'reopen') {
         reopened.push(matterId)
@@ -132,18 +143,21 @@ describe('Round-2 R5: archive partial failure and toast queue', () => {
     }
   })
 
-  it('close-ok + archive-failed matter stays in the Undo-all set and is restored', async () => {
+  it('batch archive delegates workspace archiving to the host and restores only closed matters on Undo all', async () => {
     const unbindEn = bindLocaleSource({ getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {}, register: () => () => {} })
     try {
       const s = setup([M1, M2])
-      s.ctx.uiWorkspace!.archiveSession = async (sid: string) => {
-        if (sid === 'sess-2') throw new Error('archive boom')
-        s.archived.push(sid)
-      }
+      const originalClose = s.store.closeMatter.bind(s.store)
+      const closeSpy = vi.spyOn(s.store, 'closeMatter').mockImplementation(async (matterId: string) => {
+        if (matterId === 'm2') throw new Error('close boom')
+        return originalClose(matterId)
+      })
       await s.store.refresh()
       const n = await archiveReadyMattersBatch(s.ctx, s.store, [M1, M2], 'en')
-      expect(n).toBe(2)
-      expect(s.closed).toEqual(['m1', 'm2'])
+      expect(n).toBe(1)
+      expect(s.closed).toEqual(['m1'])
+      // The host's closeAndArchiveMatter owns the workspace archive call; the client must not double it.
+      expect(s.archived).toEqual([])
       await act(async () => { await Promise.resolve() })
       const undoAll = undoButtons('Undo all')
       expect(undoAll.length).toBeGreaterThan(0)
@@ -151,23 +165,37 @@ describe('Round-2 R5: archive partial failure and toast queue', () => {
         undoAll[0]!.click()
         await Promise.resolve(); await Promise.resolve()
       })
-      expect(s.reopened).toContain('m1')
-      expect(s.reopened).toContain('m2')
+      expect(s.reopened).toEqual(['m1'])
+      expect(s.reopened).not.toContain('m2')
+      closeSpy.mockRestore()
     } finally {
       unbindEn()
     }
   })
 
-  it('single archive keeps an Undo affordance when the session archive call fails', async () => {
+  it('single archive leaves workspace archiving to the host, keeps Undo, and reports a failed close', async () => {
     const unbindEn = bindLocaleSource({ getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {}, register: () => () => {} })
     try {
-      const s = setup([M1])
-      s.ctx.uiWorkspace!.archiveSession = async () => { throw new Error('archive boom') }
+      const s = setup([M1], { archiveWarning: 'archiveSession boom' })
+      let archiveSessionCalls = 0
+      s.ctx.uiWorkspace!.archiveSession = async () => { archiveSessionCalls += 1; throw new Error('archive boom') }
       await s.store.refresh()
-      // BUG-518: a failed archiveSession still returns false, but keeps the Undo affordance.
+      // The client no longer calls uiWorkspace.archiveSession; the host is the sole archive owner
+      // and surfaces failure via archiveWarning. That warning must produce a wan (not green) toast
+      // while keeping the Undo affordance.
       expect(await archiveMatterWithToast(s.ctx, s.store, M1, 'en', false)).toBe(false)
+      expect(archiveSessionCalls).toBe(0)
+      expect(s.archived).toEqual([])
       await act(async () => { await Promise.resolve() })
+      expect(document.body.textContent).toContain('archiveSession boom')
       expect(undoButtons('Undo').length).toBe(1)
+      // A failed close (the one client-visible failure) is reported as false with no new Undo toast.
+      clearCabinetToast()
+      const closeSpy = vi.spyOn(s.store, 'closeMatter').mockRejectedValueOnce(new Error('close boom'))
+      expect(await archiveMatterWithToast(s.ctx, s.store, M2, 'en', false)).toBe(false)
+      await act(async () => { await Promise.resolve() })
+      expect(undoButtons('Undo').length).toBe(0)
+      closeSpy.mockRestore()
     } finally {
       unbindEn()
     }

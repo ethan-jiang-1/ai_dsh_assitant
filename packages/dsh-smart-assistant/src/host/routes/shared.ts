@@ -91,13 +91,25 @@ function defaultDomainErrorCode(code: CabinetDomainError['code']): CabinetRouteE
 }
 
 export function routeErrorResponse(error: unknown, fallbackStatus = 500): Response {
+  return routeErrorResponseWithExtra(error, fallbackStatus)
+}
+
+/**
+ * Same as {@link routeErrorResponse} but preserves domain `errorCode` alongside route-specific
+ * extras (e.g. routine list snapshots) instead of dropping it at the call site.
+ */
+export function routeErrorResponseWithExtra(
+  error: unknown,
+  fallbackStatus = 500,
+  extra?: Omit<CabinetRouteErrorResponse, 'ok' | 'error' | 'errorCode'>,
+): Response {
   const domain = isCabinetDomainError(error)
   const status = domain ? error.status : fallbackStatus
   // BUG-758: map the domain code to the structured errorCode the client dictionary knows.
   const errorCode = domain
     ? (error.errorCode ?? defaultDomainErrorCode(error.code))
     : undefined
-  return routeErr(errorMessage(error), status, errorCode)
+  return routeErr(errorMessage(error), status, errorCode, extra)
 }
 
 export async function readJsonBody(request: Request): Promise<Record<string, unknown> | undefined> {

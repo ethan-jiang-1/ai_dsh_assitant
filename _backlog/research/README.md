@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [底层逻辑健壮性审计](261230-backend-robustness-audit/README.md) | UI/UX 趋稳后，工作流/安全/记忆/核验底层逻辑在各类用户故事下的漏洞与 L1 重构方向 | [261230 后端健壮性审计与重构落地卡](../issues/261230-backend-robustness-user-story-audit.md) | 9 份（总览 + 四边界 + Wave 1–4 定论） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

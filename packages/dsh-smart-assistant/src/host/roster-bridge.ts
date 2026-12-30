@@ -113,6 +113,7 @@ export class CabinetRosterService extends Service {
     const dispatchLog = cabinetLogger(ctx, 'dispatch')
     this.inboxLog = cabinetLogger(ctx, 'inbox')
     this.inboxWatcher = new DeskInboxWatcher(ctx.cabinetHost.deskDir, {
+      dataDir: ctx.cabinetHost.dataDir,
       ...(options.inboxDebounceMs !== undefined ? { debounceMs: options.inboxDebounceMs } : {}),
       onWarn: (msg) =>{  this.inboxLog.warn(msg) },
     })
@@ -353,6 +354,7 @@ export class CabinetRosterService extends Service {
       this.pendingInteractions.delete(sid)
       this.activeTurnSource.delete(sid)
       this.matters.onSessionDisposed(sid)
+      this.routines.onSessionDisposed(sid)
     })
     ctx.effect(() => async () => {
       this.disposed = true
@@ -475,9 +477,13 @@ export class CabinetRosterService extends Service {
     return this.inboxWatcher.getIgnoredInboxFiles()
   }
 
-  /** Immediately scan `<deskDir>/inbox/` for unprocessed file arrivals. */
-  scanInboxNow(): void {
-    this.inboxWatcher.scanNow(false)
+  /**
+   * Scan `<deskDir>/inbox/` for unprocessed file arrivals. Production callers use the default
+   * stability-gated scan.
+   * @param immediate - Deterministic-test escape hatch; keep false in production so files pass the stability gate.
+   */
+  scanInboxNow(immediate = false): void {
+    this.inboxWatcher.scanNow(false, immediate)
   }
 
   /**

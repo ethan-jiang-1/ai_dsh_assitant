@@ -101,6 +101,7 @@ export class RoutineCoordinator {
   private readonly ensureSeatSession: (seatId: string) => Promise<string>
 
   private queuedRoutineSync: Promise<ReadonlyMap<string, string>> | undefined
+  private readonly startingRoutineIds = new Set<string>()
   private readonly pendingRoutineRunsBySession = new Map<
     string,
     Array<{ readonly runId: string; readonly routineId: string; readonly matchPrefix: string; readonly legacyMatchPrefix?: string }>
@@ -118,6 +119,7 @@ export class RoutineCoordinator {
 
   dispose(): void {
     this.queuedRoutineSync = undefined
+    this.startingRoutineIds.clear()
     this.pendingRoutineRunsBySession.clear()
     this.currentRoutineRunsBySession.clear()
   }
@@ -206,6 +208,56 @@ export class RoutineCoordinator {
     }
   }
 
+  /**
+   * BUG-1057: a disposed session will never emit `turn/end`, so its pending/current routine runs
+   * would stay `running` forever and block same-routine reentry. Settle them as errors and clear.
+   */
+  onSessionDisposed(sessionId: string): void {
+    const pending = this.pendingRoutineRunsBySession.get(sessionId) ?? []
+    const current = this.currentRoutineRunsBySession.get(sessionId) ?? []
+    this.pendingRoutineRunsBySession.delete(sessionId)
+    this.currentRoutineRunsBySession.delete(sessionId)
+    const routineIds = new Set<string>([
+      ...pending.map(item => item.routineId),
+      ...current.map(item => item.routineId),
+    ])
+    if (routineIds.size === 0) return
+    const stillActive = this.activeRoutineIds()
+    for (const routineId of routineIds) {
+      if (stillActive.has(routineId)) continue
+      const routine = this.getRoutines().find(r => r.id === routineId)
+      if (routine === undefined || routine.lastStatus !== 'running') continue
+      const baseSummary = routine.lastSummary?.replace(/（执行中）$/u, '') ?? '例行任务执行'
+      try {
+        this.commitRoutineFields(routineId, {
+          lastStatus: 'error',
+          lastSummary: `${baseSummary}（会话已销毁）`,
+        })
+      } catch (err) {
+        this.log.warn(
+          `could not settle disposed-session routine ${routineId}: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+  }
+
+  private activeRoutineIds(): Set<string> {
+    const ids = new Set<string>()
+    for (const pending of this.pendingRoutineRunsBySession.values()) {
+      for (const item of pending) ids.add(item.routineId)
+    }
+    for (const current of this.currentRoutineRunsBySession.values()) {
+      for (const item of current) ids.add(item.routineId)
+    }
+    return ids
+  }
+
+  private routineIsRunning(routineId: string): boolean {
+    // Synchronous reservation closes the window between the check and the first await/pending
+    // registration; concurrent runRoutineNow requests must not both launch the same routine.
+    return this.startingRoutineIds.has(routineId) || this.activeRoutineIds().has(routineId)
+  }
+
   /** V4-S3: Return declarative Routines from `<cabinetHome>/shared/routines.json`. */
   getRoutines(): readonly RoutineSpec[] {
     const loaded = loadRoutines(this.ctx.cabinetHost.dataDir)
@@ -213,9 +265,20 @@ export class RoutineCoordinator {
     return loaded.kind === 'ok' ? loaded.value : []
   }
 
-  /** V4-S3: Return the first enabled `desk-inbox` routine, if any. */
+  /**
+   * V4-S3: Return the first enabled `desk-inbox` routine whose target seat is actually usable.
+   * A routine bound to a deleted/disabled seat is skipped so the inbox route can fall back to the
+   * primary seat instead of failing every triage with 409.
+   */
   findEnabledInboxRoutine(): RoutineSpec | undefined {
-    return this.getRoutines().find(r => r.enabled && r.trigger === 'desk-inbox')
+    const manifest = this.ctx.cabinetHost.getManifest()
+    const primary = resolvePrimarySeat(manifest)
+    return this.getRoutines().find((r) => {
+      if (!r.enabled || r.trigger !== 'desk-inbox') return false
+      if (r.seatId === undefined) return primary !== undefined && primary.disabled !== true
+      const seat = manifest.seats.find(s => s.id === r.seatId)
+      return seat !== undefined && seat.disabled !== true
+    })
   }
 
   /**
@@ -261,7 +324,6 @@ export class RoutineCoordinator {
     const host = this.ctx.cabinetHost
     const manifest = host.getManifest()
     const primary = resolvePrimarySeat(manifest)
-    if (primary?.currentSessionId === undefined) return syncErrors
     const schedSvc = this.ctx.get('schedule')
     if (schedSvc === undefined || typeof schedSvc.list !== 'function' || typeof schedSvc.create !== 'function') return syncErrors
 
@@ -284,11 +346,22 @@ export class RoutineCoordinator {
     // Propagate live-schedule listing failures so transient errors never empty existingBySession
     // and wipe/duplicate active schedules (S1).
     const allLive = await listLiveSchedules(schedSvc)
+    const UNBOUND_ROUTINE_BUCKET = '\u0000unbound-routine'
     for (const entry of allLive) {
       const targetSid = scheduleTargetSessionId(entry)
-      const bucket = targetSid !== undefined ? existingBySession.get(targetSid) : undefined
-      if (bucket !== undefined) {
-        bucket.push(entry)
+      const knownBucket = targetSid !== undefined ? existingBySession.get(targetSid) : undefined
+      if (knownBucket !== undefined) {
+        knownBucket.push(entry)
+        continue
+      }
+      // BUG-1057: scan ALL live cabinet-marked `[Routine]` schedules, including those targeting a
+      // deleted seat, a rotated session or an external archive — otherwise they become invisible
+      // orphans that keep firing. Non-routine schedules on unknown sessions remain untouched.
+      if (typeof entry.title === 'string' && entry.title.startsWith('[Routine] ')) {
+        const orphanKey = targetSid ?? UNBOUND_ROUTINE_BUCKET
+        const bucket = existingBySession.get(orphanKey)
+        if (bucket !== undefined) bucket.push(entry)
+        else existingBySession.set(orphanKey, [entry])
       }
     }
 
@@ -322,6 +395,12 @@ export class RoutineCoordinator {
       if (r.trigger !== 'schedule') {
         next.push(r)
         continue
+      }
+      const routineRowMatches = (row: ScheduleCatalogEntry): boolean => {
+        if (deletedRowIds.has(String(row.id))) return false
+        const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
+        const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
+        return sameId || legacyTitle
       }
       const assignedSeat = r.seatId !== undefined ? manifest.seats.find(s => s.id === r.seatId) : undefined
       const missingSeat = r.seatId !== undefined && assignedSeat === undefined
@@ -368,22 +447,41 @@ export class RoutineCoordinator {
       if (seatEnsureFailed) {
         next.push(r)
       } else if (r.enabled && targetSid !== undefined) {
+        let crossSeatDeleteFailed = false
         for (const [otherSid, otherRows] of existingBySession) {
+          if (otherSid === targetSid) continue
           for (const row of otherRows) {
-            if (deletedRowIds.has(String(row.id))) continue
-            const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
-            const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
-            if (otherSid !== targetSid && (sameId || legacyTitle)) {
-              await tryDeleteSchedule(String(row.id))
+            if (!routineRowMatches(row)) continue
+            const deleted = await tryDeleteSchedule(String(row.id))
+            if (!deleted) {
+              // BUG-1057: never create a second live schedule while the old-session row survives.
+              crossSeatDeleteFailed = true
+              syncErrors.set(r.id, `Failed to delete previous-session schedule ${String(row.id)}.`)
+              const claimed = claimedRowIdsBySession.get(otherSid) ?? new Set<string>()
+              claimed.add(String(row.id))
+              claimedRowIdsBySession.set(otherSid, claimed)
             }
           }
         }
-        if (matched !== undefined && routineScheduleMatchesSpec(matched, r)) {
+        if (crossSeatDeleteFailed && (matched === undefined || !routineScheduleMatchesSpec(matched, r))) {
+          // Keep the surviving target row (if any) claimed so the orphan pass cannot delete it,
+          // and keep `scheduleId` untouched for the next sync retry.
+          if (matched !== undefined) {
+            const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
+            claimed.add(String(matched.id))
+            claimedRowIdsBySession.set(targetSid, claimed)
+          }
+          next.push(r)
+        } else if (matched !== undefined && routineScheduleMatchesSpec(matched, r)) {
           const mid = String(matched.id)
           if (matched.status === 'paused' && typeof schedSvc.edit === 'function') {
-            await setScheduleActive(schedSvc, mid, true).catch((err: unknown) => {
-              this.log.warn(`failed to reactivate paused routine schedule ${mid}: ${err instanceof Error ? err.message : String(err)}`)
-            })
+            try {
+              await setScheduleActive(schedSvc, mid, true)
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err)
+              syncErrors.set(r.id, `Failed to reactivate paused schedule ${mid}: ${msg}`)
+              this.log.warn(`failed to reactivate paused routine schedule ${mid}: ${msg}`)
+            }
           }
           const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
           claimed.add(mid)
@@ -488,19 +586,15 @@ export class RoutineCoordinator {
         let failedDeleteId: string | undefined
         for (const [rowSid, rows] of existingBySession) {
           for (const row of rows) {
-            if (deletedRowIds.has(String(row.id))) continue
-            const sameId = r.scheduleId !== undefined && String(row.id) === r.scheduleId
-            const legacyTitle = r.scheduleId === undefined && hasUniqueTitle(r) && row.title === expectedTitle
-            if (sameId || legacyTitle) {
-              const deleted = await tryDeleteSchedule(String(row.id))
-              if (!deleted) {
-                failedDeleteId = String(row.id)
-                // BUG-1032: claim the row so the orphan pass below does not retry (and silently
-                // drop `scheduleId`) in this same sync after a failed delete.
-                const claimed = claimedRowIdsBySession.get(rowSid) ?? new Set<string>()
-                claimed.add(String(row.id))
-                claimedRowIdsBySession.set(rowSid, claimed)
-              }
+            if (!routineRowMatches(row)) continue
+            const deleted = await tryDeleteSchedule(String(row.id))
+            if (!deleted) {
+              failedDeleteId = String(row.id)
+              // BUG-1032: claim the row so the orphan pass below does not retry (and silently
+              // drop `scheduleId`) in this same sync after a failed delete.
+              const claimed = claimedRowIdsBySession.get(rowSid) ?? new Set<string>()
+              claimed.add(String(row.id))
+              claimedRowIdsBySession.set(rowSid, claimed)
             }
           }
         }
@@ -594,14 +688,24 @@ export class RoutineCoordinator {
         throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
       }
       const latest = this.loadRoutinesOrThrow().find(r => r.id === id)
-      const assignedSeat = latest?.seatId !== undefined ? host.getSeatById(latest.seatId) : undefined
-      // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of
-      // deleting native schedules silently while claiming success.
-      if (enabled && latest?.trigger === 'schedule' && assignedSeat?.disabled === true) {
+      const assignedSeat = latest?.seatId !== undefined
+        ? host.getSeatById(latest.seatId)
+        : resolvePrimarySeat(host.getManifest())
+      // BUG-414 + BUG-1057: refuse enabling ANY trigger (including desk-inbox) when the bound
+      // (or default primary) seat is missing or disabled, instead of claiming success while its
+      // work can never run.
+      if (enabled && latest !== undefined && (assignedSeat === undefined || assignedSeat.disabled === true)) {
         await host.writeQueue.run('routines:all', () => {
           this.commitRoutineFields(id, { enabled: prev.enabled })
         })
-        throw new CabinetDomainError('INVALID', 422, `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
+        const seatLabel = assignedSeat?.displayName ?? latest.seatId ?? '主理人'
+        throw new CabinetDomainError(
+          'INVALID',
+          422,
+          assignedSeat === undefined
+            ? `无法开启「${prev.title}」：负责专席（${seatLabel}）不存在或已被删除。`
+            : `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`,
+        )
       }
       if (enabled && (errors.has(id) || (latest?.trigger === 'schedule' && latest.scheduleId === undefined))) {
         const reason = errors.get(id) ?? 'Failed to register routine in native ScheduleService.'
@@ -663,6 +767,14 @@ export class RoutineCoordinator {
       raw,
       'Invalid routine specification (id, title, trigger, and prompt are required).',
     )
+    // BUG-1057: creating an enabled routine on a disabled/missing seat (explicit or primary)
+    // can never work for any trigger.
+    if (spec.enabled) {
+      const seat = spec.seatId !== undefined ? host.getSeatById(spec.seatId) : resolvePrimarySeat(host.getManifest())
+      if (seat === undefined || seat.disabled === true) {
+        throw new CabinetDomainError('INVALID', 422, `无法为已停用或不存在的席位启用例程「${spec.title}」。`)
+      }
+    }
     const persistNewRoutine = (): Promise<void> => host.writeQueue.run('routines:all', () => {
       const list = this.loadRoutinesOrThrow()
       if (list.some(r => r.id === spec.id)) {
@@ -762,8 +874,13 @@ export class RoutineCoordinator {
           ? formatScheduleLabel(validated.schedule)
           : undefined
         const nextSpec: RoutineSpec = derivedLabel !== undefined ? { ...validated, triggerLabel: derivedLabel } : validated
-        if (nextSpec.enabled && nextSpec.seatId !== undefined && host.getSeatById(nextSpec.seatId)?.disabled === true) {
-          throw new CabinetDomainError('INVALID', 422, `无法为已停用的席位启用例程「${nextSpec.title}」。`)
+        if (nextSpec.enabled) {
+          const effectiveSeat = nextSpec.seatId !== undefined
+            ? host.getSeatById(nextSpec.seatId)
+            : resolvePrimarySeat(host.getManifest())
+          if (effectiveSeat === undefined || effectiveSeat.disabled === true) {
+            throw new CabinetDomainError('INVALID', 422, `无法为已停用或不存在的席位启用例程「${nextSpec.title}」。`)
+          }
         }
         saveRoutines(host.dataDir, list.map(r => (r.id === id ? nextSpec : r)))
         return { prev: old, spec: nextSpec }
@@ -859,94 +976,106 @@ export class RoutineCoordinator {
     const list = this.getRoutines()
     const routine = findRoutineByQuery(list, queryOrId)
     if (routine === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Routine not found: ${queryOrId}`)
-
-    const manifest = host.getManifest()
-    const primary = resolvePrimarySeat(manifest)
-    const assignedSeat = routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId) : undefined
-    if (routine.seatId !== undefined && assignedSeat === undefined) {
-      throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${routine.seatId}）不存在或已被删除。`)
+    // BUG-1057: one routine at a time — an overlapping run would settle `ok` on the first finish
+    // while the second turn is still active. Reject with 409 until the current run settles.
+    if (this.routineIsRunning(routine.id)) {
+      throw new CabinetDomainError('CONFLICT', 409, `例程「${routine.title}」正在执行中，请等待本次运行结束后再试。`)
     }
-    if (assignedSeat?.disabled === true) {
-      throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
-    }
-    const targetSeat = assignedSeat ?? primary
-    if (targetSeat === undefined) throw new Error('No enabled seat available to run routine.')
-    const now = nowIso()
-    const triggerKind: RoutineTriggerKind = trigger?.kind ?? 'manual'
+    this.startingRoutineIds.add(routine.id)
+    try {
+      const manifest = host.getManifest()
+      const primary = resolvePrimarySeat(manifest)
+      const assignedSeat = routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId) : undefined
+      if (routine.seatId !== undefined && assignedSeat === undefined) {
+        throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${routine.seatId}）不存在或已被删除。`)
+      }
+      if (assignedSeat?.disabled === true) {
+        throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
+      }
+      const targetSeat = assignedSeat ?? primary
+      if (targetSeat === undefined) throw new Error('No enabled seat available to run routine.')
+      if (targetSeat.disabled === true) {
+        throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${targetSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
+      }
+      const now = nowIso()
+      const triggerKind: RoutineTriggerKind = trigger?.kind ?? 'manual'
 
-    if (routine.trigger === 'desk-inbox') {
-      const files = trigger?.files ?? this.deskInboxFiles()
-      if (files.length === 0) {
-        const reason = '手动试跑（收件箱当前为空）'
-        const committed = await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
-          lastRunAt: now,
-          lastStatus: 'ok',
-          lastSummary: reason,
-          lastTrigger: { kind: triggerKind, reason, at: now },
-        })) ?? routine
-        return {
-          routine: committed,
-          seatId: targetSeat.id,
-          skipped: true,
-          notice: `收件箱当前为空，未唤醒${targetSeat.displayName}。`,
+      if (routine.trigger === 'desk-inbox') {
+        const files = trigger?.files ?? this.deskInboxFiles()
+        if (files.length === 0) {
+          const reason = '手动试跑（收件箱当前为空）'
+          const committed = await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
+            lastRunAt: now,
+            lastStatus: 'ok',
+            lastSummary: reason,
+            lastTrigger: { kind: triggerKind, reason, at: now },
+          })) ?? routine
+          return {
+            routine: committed,
+            seatId: targetSeat.id,
+            skipped: true,
+            notice: `收件箱当前为空，未唤醒${targetSeat.displayName}。`,
+          }
         }
       }
-    }
 
-    const targetSid = await this.ensureSeatSession(targetSeat.id)
-    const resolved = await this.ctx.sessionController.resolveAgent(SessionId(targetSid))
-    if ('error' in resolved) {
-      throw new Error(`Could not resolve target seat session (${targetSeat.id}): ${String((resolved.error as { message?: string }).message ?? resolved.error)}`)
-    }
-
-    const matchPrefix = `[例行事务：${routine.title}]`
-    const legacyMatchPrefix = `[Routine: ${routine.title}]`
-    const promptLines = [
-      matchPrefix,
-      routine.prompt,
-      ...(triggerContext ? [`补充触发上下文：${triggerContext}`] : []),
-    ]
-    const inboxFiles = routine.trigger === 'desk-inbox' ? (trigger?.files ?? this.deskInboxFiles()) : []
-    const reason = triggerKind === 'schedule'
-      ? `定时命中（${routine.triggerLabel}）`
-      : routine.trigger === 'desk-inbox'
-        ? `收到 inbox/${(inboxFiles.length > 0 ? inboxFiles : ['新文件']).slice(0, 3).join('、')}`
-        : `手动试跑（本来触发方式：${routine.triggerLabel}）`
-    const summary = `${reason} · 已派发至 ${targetSeat.displayName}（执行中）`
-    const committed = await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
-      lastRunAt: now,
-      lastStatus: 'running',
-      lastSummary: summary,
-      lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) },
-    })) ?? routine
-
-    const runId = randomUUID().slice(0, 8)
-    const pendingRuns = this.pendingRoutineRunsBySession.get(targetSid) ?? []
-    pendingRuns.push({ runId, routineId: routine.id, matchPrefix, legacyMatchPrefix })
-    this.pendingRoutineRunsBySession.set(targetSid, pendingRuns)
-    try {
-      resolved.agent.followup(createUserMessage({
-        content: [{ type: 'text', text: promptLines.join('\n') }],
-        source: { kind: 'user' },
-      }))
-    } catch (err) {
-      const listNow = this.pendingRoutineRunsBySession.get(targetSid)
-      if (listNow !== undefined) {
-        const idx = listNow.findIndex(item => item.runId === runId)
-        if (idx !== -1) listNow.splice(idx, 1)
-        if (listNow.length === 0) this.pendingRoutineRunsBySession.delete(targetSid)
+      const targetSid = await this.ensureSeatSession(targetSeat.id)
+      const resolved = await this.ctx.sessionController.resolveAgent(SessionId(targetSid))
+      if ('error' in resolved) {
+        throw new Error(`Could not resolve target seat session (${targetSeat.id}): ${String((resolved.error as { message?: string }).message ?? resolved.error)}`)
       }
-      const msg = err instanceof Error ? err.message : String(err)
-      await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
-        lastStatus: 'error',
-        lastSummary: `${reason} · 派发失败：${msg.slice(0, 120)}`,
-      }))
-      throw err
-    }
-    return {
-      routine: committed,
-      sessionId: targetSid,
-      seatId: targetSeat.id,
+
+      const matchPrefix = `[例行事务：${routine.title}]`
+      const legacyMatchPrefix = `[Routine: ${routine.title}]`
+      const promptLines = [
+        matchPrefix,
+        routine.prompt,
+        ...(triggerContext ? [`补充触发上下文：${triggerContext}`] : []),
+      ]
+      const inboxFiles = routine.trigger === 'desk-inbox' ? (trigger?.files ?? this.deskInboxFiles()) : []
+      const reason = triggerKind === 'schedule'
+        ? `定时命中（${routine.triggerLabel}）`
+        : routine.trigger === 'desk-inbox'
+          ? `收到 inbox/${(inboxFiles.length > 0 ? inboxFiles : ['新文件']).slice(0, 3).join('、')}`
+          : `手动试跑（本来触发方式：${routine.triggerLabel}）`
+      const summary = `${reason} · 已派发至 ${targetSeat.displayName}（执行中）`
+      const committed = await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
+        lastRunAt: now,
+        lastStatus: 'running',
+        lastSummary: summary,
+        lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) },
+      })) ?? routine
+
+      const runId = randomUUID().slice(0, 8)
+      const pendingRuns = this.pendingRoutineRunsBySession.get(targetSid) ?? []
+      pendingRuns.push({ runId, routineId: routine.id, matchPrefix, legacyMatchPrefix })
+      this.pendingRoutineRunsBySession.set(targetSid, pendingRuns)
+      try {
+        resolved.agent.followup(createUserMessage({
+          content: [{ type: 'text', text: promptLines.join('\n') }],
+          source: { kind: 'user' },
+        }))
+      } catch (err) {
+        const listNow = this.pendingRoutineRunsBySession.get(targetSid)
+        if (listNow !== undefined) {
+          const idx = listNow.findIndex(item => item.runId === runId)
+          if (idx !== -1) listNow.splice(idx, 1)
+          if (listNow.length === 0) this.pendingRoutineRunsBySession.delete(targetSid)
+        }
+        const msg = err instanceof Error ? err.message : String(err)
+        await host.writeQueue.run('routines:all', () => this.commitRoutineFields(routine.id, {
+          lastStatus: 'error',
+          lastSummary: `${reason} · 派发失败：${msg.slice(0, 120)}`,
+        }))
+        throw err
+      }
+      return {
+        routine: committed,
+        sessionId: targetSid,
+        seatId: targetSeat.id,
+      }
+    } finally {
+      this.startingRoutineIds.delete(routine.id)
     }
   }
 }

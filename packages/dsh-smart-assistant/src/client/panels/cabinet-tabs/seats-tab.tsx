@@ -58,7 +58,8 @@ export function SeatsGallery({
     clearErr()
     void openFlight.run(
       seat.id,
-      () => store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), setErr),
+      // `.catch` after the chain also catches a rejected `openSession`, not only `openSeatDirect`.
+      () => store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid)).catch(setErr),
     )
   }
 

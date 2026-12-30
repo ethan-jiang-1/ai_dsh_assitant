@@ -31,6 +31,7 @@ import { SafeBoundaryFs, asRelativePath, atomicWriteFileSync, describeFailure, e
 import { normalizeSafeRelativeSubpath, slugifyIngestSource } from '../core/knowledge/index.ts'
 import { findSupersededKnowledgeFile } from '../core/growth/index.ts'
 import { findSymlinkBelowRoot, isInsideDir, resolveCanonicalSync } from '../core/ifc/index.ts'
+import { checkSourceFreshness } from '../core/verify/index.ts'
 
 export interface FencedDeliverableReadInput {
   readonly filePath: string
@@ -238,6 +239,14 @@ export interface HostVerificationRow {
   readonly ok: true
 }
 
+/** One referenced source file's content fingerprint captured when the host receipt was signed. */
+export interface HostVerificationSourceFingerprint {
+  readonly path: string
+  readonly sha256: string
+  /** Workspace the relative `path` was resolved against when the receipt was signed (authorizedDirs support). */
+  readonly workspaceRoot?: string
+}
+
 export interface HostVerificationReceipt {
   readonly dir: string
   readonly fileName?: string
@@ -246,6 +255,8 @@ export interface HostVerificationReceipt {
   readonly seatId: string
   readonly header: string
   readonly rows: readonly HostVerificationRow[]
+  /** Sources the delivered claims depend on; any later change invalidates the receipt. */
+  readonly sourceFingerprints?: readonly HostVerificationSourceFingerprint[]
 }
 
 export interface HostDeliverableProvenance {
@@ -298,6 +309,38 @@ export function getVerificationReceiptsSignature(dataDir: string): string {
 }
 
 /**
+ * Return a cache-invalidation signature for the referenced source files of every host receipt in
+ * `dir`. Editing/deleting such a source must break the deliverable-list cache so the stale receipt
+ * is re-evaluated (otherwise a previously cached `verified: true` would linger).
+ */
+export function getVerificationReceiptSourceSignature(dataDir: string, deskDir: string, dir: string): string {
+  const loaded = loadReceiptsMap(dataDir)
+  // fail-open-ok: cache signature only; trust still fails closed | owner: cabinet-host | approver: arch | expires: 2027-06-30
+  if (loaded.kind !== 'ok') return ''
+  const entries = collectHostReceipts(loaded.map, dir)
+  if (entries.length === 0) return ''
+  const deskRoot = resolveCanonicalSync(deskDir, '/')
+  const parts: string[] = []
+  for (const { entry } of entries) {
+    for (const fp of entry.sourceFingerprints ?? []) {
+      const fpRoot = fp.workspaceRoot === undefined ? deskRoot : resolveCanonicalSync(fp.workspaceRoot, '/')
+      const abs = resolveCanonicalSync(fp.path, fpRoot)
+      if (!isInsideDir(abs, fpRoot)) {
+        parts.push(`${fp.path}:outside`)
+        continue
+      }
+      try {
+        const st = statSync(abs)
+        parts.push(`${fp.path}:${String(st.mtimeMs)}:${String(st.size)}`)
+      } catch {
+        parts.push(`${fp.path}:missing`)
+      }
+    }
+  }
+  return parts.join('|')
+}
+
+/**
  * Return a cheap cache-invalidation signature for `<cabinetHome>/shared/deliverable-provenance.json`.
  * @param dataDir - Cabinet home directory (`<cabinetHome>`).
  * @returns Opaque monotonic signature string for deliverable listing cache checks.
@@ -309,6 +352,72 @@ export function getDeliverableProvenanceSignature(dataDir: string): string {
 export function normalizeReceiptDir(dir: string): string {
   return dir.trim().replaceAll('\\', '/').replace(/\/+/gu, '/').replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '')
 }
+
+function isHostVerificationSourceFingerprint(value: unknown): value is HostVerificationSourceFingerprint {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const r = value as Record<string, unknown>
+  return typeof r.path === 'string' && r.path.trim() !== ''
+    && typeof r.sha256 === 'string' && r.sha256.trim() !== ''
+    && (r.workspaceRoot === undefined || (typeof r.workspaceRoot === 'string' && r.workspaceRoot.trim() !== ''))
+}
+
+/** Receipt ledger key: one entry per verified file so sibling files never overwrite each other. */
+function hostReceiptKey(relDir: string, fileName: string): string {
+  return `${relDir}::${fileName}`
+}
+
+interface CollectedReceipt {
+  readonly key: string
+  readonly entry: HostVerificationReceipt
+}
+
+function collectHostReceipts(
+  map: Readonly<Record<string, HostVerificationReceipt>>,
+  dir: string,
+): readonly CollectedReceipt[] {
+  const normalized = normalizeReceiptDir(dir)
+  if (normalized === '' || FORBIDDEN_RECEIPT_KEYS.has(normalized)) return []
+  const out: CollectedReceipt[] = []
+  for (const [key, entry] of Object.entries(map)) {
+    // New composite keys carry `dir === relDir`; legacy rows are keyed by `relDir` alone.
+    if (entry.dir === normalized || key === normalized) {
+      out.push({ key, entry })
+    }
+  }
+  return out.sort((a, b) => b.entry.verifiedAt.localeCompare(a.entry.verifiedAt))
+}
+
+function receiptMatchesActiveFile(entry: HostVerificationReceipt, activeFileName: string | undefined): boolean {
+  if (activeFileName === undefined) return true
+  // Legacy dir-only receipts predate per-file attribution. They remain readable for the bundle's
+  // README (the original primary file) but must not lend their green badge to an arbitrary sibling.
+  if (entry.fileName === undefined) return normalizeReceiptDir(activeFileName) === 'README.md'
+  return normalizeReceiptDir(entry.fileName) === normalizeReceiptDir(activeFileName)
+}
+
+function hasSourceDrift(entry: HostVerificationReceipt, sourceWorkspace: string | undefined): boolean {
+  const fingerprints = entry.sourceFingerprints ?? []
+  if (fingerprints.length === 0) return false
+  for (const fp of fingerprints) {
+    const root = fp.workspaceRoot ?? sourceWorkspace
+    // A receipt with source fingerprints but no resolvable workspace anchor cannot be proven fresh.
+    if (root === undefined) return true
+    const verdict = checkSourceFreshness(root, [{ path: fp.path, mtimeMs: 0, sha256: fp.sha256 }])
+    if (verdict.staleCount > 0) return true
+  }
+  return false
+}
+
+export interface HostVerificationReceiptInspection {
+  readonly receipt?: HostVerificationReceipt
+  /** True when a historical receipt exists for the file/dir but the body or a referenced source drifted. */
+  readonly stale: boolean
+  readonly staleReason?: string
+  readonly historicalMeta?: { readonly seatId: string; readonly verifiedAt: string; readonly fileName?: string }
+}
+
+const RECEIPT_STALE_BODY_REASON = '正文已变动，原宿主核验回执已失效'
+const RECEIPT_STALE_SOURCE_REASON = '底层引用数据源已变动'
 
 export function sha256Text(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
@@ -341,6 +450,8 @@ function isHostVerificationReceipt(value: unknown): value is HostVerificationRec
     && typeof r.seatId === 'string'
     && typeof r.header === 'string'
     && Array.isArray(r.rows) && r.rows.every(isHostVerificationRow)
+    && (r.sourceFingerprints === undefined
+      || (Array.isArray(r.sourceFingerprints) && r.sourceFingerprints.every(isHostVerificationSourceFingerprint)))
 }
 
 function isHostDeliverableProvenance(value: unknown, key?: string): value is HostDeliverableProvenance {
@@ -538,17 +649,20 @@ export function readHostDeliverableProvenance(dataDir: string, dir: string): Hos
 /**
  * Read ONLY attribution metadata (`seatId`, `verifiedAt`, `fileName`) from a historical receipt,
  * even when body SHA-256 no longer matches. NEVER grants `verified: true` or `host-recomputed`.
+ * With `activeFileName`, only a receipt recorded for that file (or a legacy bundle-level one) matches.
  */
 export function readHostVerificationReceiptMeta(
   dataDir: string,
   dir: string,
+  activeFileName?: string,
 ): { readonly seatId: string; readonly verifiedAt: string; readonly fileName?: string } | undefined {
   const key = normalizeReceiptDir(dir)
   if (key === '' || FORBIDDEN_RECEIPT_KEYS.has(key)) return undefined
   const loaded = loadReceiptsMap(dataDir)
   // fail-open-ok: read-only attribution meta; never grants trust | owner: cabinet-host | approver: arch | expires: 2027-06-30
   if (loaded.kind !== 'ok') return undefined
-  const entry = loaded.map[key]
+  const entry = collectHostReceipts(loaded.map, key)
+    .filter(item => receiptMatchesActiveFile(item.entry, activeFileName))[0]?.entry
   if (entry === undefined) return undefined
   return {
     seatId: entry.seatId,
@@ -559,8 +673,10 @@ export function readHostVerificationReceiptMeta(
 
 /**
  * Persist a host-owned verification receipt in `<cabinetHome>/shared/verification-receipts.json`
- * (outside `<deskDir>`, unreachable by seat writes). Any subsequent edit to the deliverable text
- * changes `contentSha256` and automatically invalidates the receipt.
+ * (outside `<deskDir>`, unreachable by seat writes). Keyed by `<relDir>::<fileName>` so sibling
+ * files in one bundle never overwrite each other (legacy `relDir` keyed rows still read).
+ * Any subsequent edit to the deliverable text or a referenced source changes the recorded hash
+ * and automatically invalidates the receipt.
  */
 export function recordHostVerificationReceipt(
   dataDir: string,
@@ -571,6 +687,7 @@ export function recordHostVerificationReceipt(
     readonly seatId: string
     readonly rows: readonly HostVerificationRow[]
     readonly header: string
+    readonly sourceFingerprints?: readonly HostVerificationSourceFingerprint[]
   },
 ): string | undefined {
   const deskCanonical = resolveCanonicalSync(deskDir, '/')
@@ -580,6 +697,8 @@ export function recordHostVerificationReceipt(
   if (relDir === '' || relDir.startsWith('..') || FORBIDDEN_RECEIPT_KEYS.has(relDir)) return undefined
 
   const fileName = normalizeReceiptDir(relative(targetDirCanonical, resolvedTargetFile))
+  const hasFileName = fileName !== '' && !fileName.startsWith('..')
+  if (hasFileName && FORBIDDEN_RECEIPT_KEYS.has(fileName)) return undefined
   const loaded = loadReceiptsMap(dataDir)
   if (loaded.kind === 'corrupt') {
     throw new Error(
@@ -589,16 +708,36 @@ export function recordHostVerificationReceipt(
   const ledger = Object.create(null) as Record<string, HostVerificationReceipt>
   if (loaded.kind === 'ok') Object.assign(ledger, loaded.map)
   const contentSha256 = sha256Text(input.documentText)
-  ledger[relDir] = {
+  const sourceFingerprints = (input.sourceFingerprints ?? [])
+    .filter(fp => fp.path.trim() !== '' && fp.sha256.trim() !== '')
+    .slice(0, 64)
+    .map(fp => ({
+      path: fp.path,
+      sha256: fp.sha256,
+      ...(fp.workspaceRoot !== undefined ? { workspaceRoot: fp.workspaceRoot } : {}),
+    }))
+  const entry: HostVerificationReceipt = {
     dir: relDir,
-    ...(fileName !== '' && !fileName.startsWith('..') ? { fileName } : {}),
+    ...(hasFileName ? { fileName } : {}),
     contentSha256,
     verifiedAt: new Date().toISOString(),
     seatId: input.seatId,
     header: input.header,
     rows: input.rows,
+    ...(sourceFingerprints.length > 0 ? { sourceFingerprints } : {}),
   }
-  const entries = Object.entries(ledger)
+  // Migrate a legacy bundle-level row recorded for this same file instead of leaving a
+  // second stale-format duplicate behind.
+  const nextLedger = Object.create(null) as Record<string, HostVerificationReceipt>
+  for (const [key, existing] of Object.entries(ledger)) {
+    if (hasFileName && key === relDir) {
+      const legacyFileName = existing.fileName
+      if (legacyFileName === undefined || normalizeReceiptDir(legacyFileName) === fileName) continue
+    }
+    nextLedger[key] = existing
+  }
+  nextLedger[hasFileName ? hostReceiptKey(relDir, fileName) : relDir] = entry
+  const entries = Object.entries(nextLedger)
     .sort((a, b) => b[1].verifiedAt.localeCompare(a[1].verifiedAt))
     .slice(0, RECEIPTS_MAX_ENTRIES)
   const bounded = Object.fromEntries(entries)
@@ -609,34 +748,77 @@ export function recordHostVerificationReceipt(
   return contentSha256
 }
 
-/** Read a host-owned receipt for `dir` ONLY when its SHA-256 matches the verified file's current text byte-for-byte. */
+/**
+ * Inspect host-owned receipts for `dir` (and optionally `activeFileName`) without granting trust.
+ * Distinguishes a fresh receipt, a stale receipt (body changed or referenced source drifted) and
+ * the absence of any historical receipt so callers can fail closed with an explicit reason.
+ * `sourceWorkspace` anchors relative `sourceFingerprints`; pass it whenever source drift matters.
+ */
+export function inspectHostVerificationReceipt(
+  dataDir: string,
+  dir: string,
+  currentDocumentTexts: string | readonly string[],
+  readVerifiedFile?: (fileName: string) => string | undefined,
+  activeFileName?: string,
+  sourceWorkspace?: string,
+): HostVerificationReceiptInspection {
+  const key = normalizeReceiptDir(dir)
+  if (key === '' || FORBIDDEN_RECEIPT_KEYS.has(key)) return { stale: false }
+  const loaded = loadReceiptsMap(dataDir)
+  // fail-open-ok: verification trust is fail-closed when undefined | owner: cabinet-host | approver: arch | expires: 2027-06-30
+  if (loaded.kind !== 'ok') return { stale: false }
+  const candidates = collectHostReceipts(loaded.map, key)
+    .filter(item => receiptMatchesActiveFile(item.entry, activeFileName))
+  const first = candidates[0]?.entry
+  if (first === undefined) return { stale: false }
+  const historicalMeta = {
+    seatId: first.seatId,
+    verifiedAt: first.verifiedAt,
+    ...(first.fileName !== undefined ? { fileName: first.fileName } : {}),
+  }
+  const texts = typeof currentDocumentTexts === 'string' ? [currentDocumentTexts] : currentDocumentTexts
+  let sawSourceDrift = false
+  for (const { entry } of candidates) {
+    if (!Array.isArray(entry.rows) || entry.rows.length === 0) continue
+    let matched = false
+    if (entry.fileName !== undefined && readVerifiedFile !== undefined) {
+      const exactText = readVerifiedFile(entry.fileName)
+      if (exactText !== undefined) matched = entry.contentSha256 === sha256Text(exactText)
+    }
+    if (!matched) matched = texts.some(text => entry.contentSha256 === sha256Text(text))
+    if (!matched) continue
+    if (hasSourceDrift(entry, sourceWorkspace)) {
+      sawSourceDrift = true
+      continue
+    }
+    return { receipt: entry, stale: false, historicalMeta }
+  }
+  // A matching body whose referenced source drifted is still a receipt; report the source reason
+  // rather than falsely blaming body tampering.
+  if (sawSourceDrift) return { stale: true, staleReason: RECEIPT_STALE_SOURCE_REASON, historicalMeta }
+  return { stale: true, staleReason: RECEIPT_STALE_BODY_REASON, historicalMeta }
+}
+
+/**
+ * Read a host-owned receipt for `dir` ONLY when its SHA-256 matches the verified file's current
+ * text byte-for-byte and every recorded source fingerprint is still fresh.
+ */
 export function readMatchingHostVerificationReceipt(
   dataDir: string,
   dir: string,
   currentDocumentTexts: string | readonly string[],
   readVerifiedFile?: (fileName: string) => string | undefined,
   activeFileName?: string,
+  sourceWorkspace?: string,
 ): HostVerificationReceipt | undefined {
-  const key = normalizeReceiptDir(dir)
-  if (key === '') return undefined
-  const loaded = loadReceiptsMap(dataDir)
-  // fail-open-ok: verification trust is fail-closed when undefined | owner: cabinet-host | approver: arch | expires: 2027-06-30
-  if (loaded.kind !== 'ok') return undefined
-  const entry = loaded.map[key]
-  if (entry === undefined || !Array.isArray(entry.rows) || entry.rows.length === 0) return undefined
-  // BUG-909: never stamp a receipt recorded for README.md onto a different file (e.g. appendix-draft.md)
-  // in the same deliverable directory.
-  if (entry.fileName !== undefined && activeFileName !== undefined) {
-    if (normalizeReceiptDir(entry.fileName) !== normalizeReceiptDir(activeFileName)) return undefined
-  }
-  if (entry.fileName !== undefined && readVerifiedFile !== undefined) {
-    const exactText = readVerifiedFile(entry.fileName)
-    if (exactText !== undefined) {
-      return entry.contentSha256 === sha256Text(exactText) ? entry : undefined
-    }
-  }
-  const candidates = typeof currentDocumentTexts === 'string' ? [currentDocumentTexts] : currentDocumentTexts
-  return candidates.some(text => entry.contentSha256 === sha256Text(text)) ? entry : undefined
+  return inspectHostVerificationReceipt(
+    dataDir,
+    dir,
+    currentDocumentTexts,
+    readVerifiedFile,
+    activeFileName,
+    sourceWorkspace,
+  ).receipt
 }
 
 export interface IngestKnowledgeFileInput {

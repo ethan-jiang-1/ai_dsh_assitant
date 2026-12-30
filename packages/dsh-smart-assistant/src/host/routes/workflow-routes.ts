@@ -22,10 +22,10 @@ import type {
 } from '../../shared/cabinet-routes-contract.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
-import { errorMessage, readIdAndActionBody, readJsonBody, routeErr, routeErrorResponse, typedJsonRes } from './shared.ts'
-import { checkOptionalFields, optPlainObject } from './request-schema.ts'
+import { readIdAndActionBody, readJsonBody, routeErr, routeErrorResponse, routeErrorResponseWithExtra, typedJsonRes } from './shared.ts'
+import { checkOptionalFields, optPlainObject, optStringRecord } from './request-schema.ts'
 
-function isInboxDirectory(deskDir: string): boolean {
+export function isInboxDirectory(deskDir: string): boolean {
   const opened = openExistingBoundaryOrAbsent(deskDir, 'desk directory')
   if (opened.kind !== 'ok') return false
   const inboxRel = asRelativePath('inbox')
@@ -62,8 +62,9 @@ export async function handleInbox(
   roster.scanInboxNow()
   const arrival = roster.findInboxArrival(arrivalId)
   if (arrival === undefined) {
-    // Reject obvious path traversal attempts with 403
-    if (arrivalId.includes('..') || arrivalId.startsWith('/')) {
+    // Reject obvious path traversal attempts (and a symlinked inbox directory that the stability-
+    // gated scan intentionally does not register as an arrival) with 403.
+    if (arrivalId.includes('..') || arrivalId.startsWith('/') || !isInboxDirectory(host.deskDir)) {
       return routeErr('Inbox path outside workspace boundary.', 403, 'inbox_escaped')
     }
     return routeErr(`Inbox file not found: ${arrivalId}`, 404, 'inbox_not_found')
@@ -82,7 +83,7 @@ export async function handleInbox(
     return routeErr(`Inbox file was already ${arrival.status}; refusing to dispatch twice.`, 409, 'inbox_already_handled')
   }
 
-  if (!roster.tryClaimInboxArrival(arrival.id)) {
+  if (!roster.tryClaimInboxArrival(arrival.relativePath)) {
     return routeErr('Inbox file is already being dispatched.', 409, 'inbox_already_handled')
   }
   try {
@@ -146,7 +147,7 @@ export async function handleInbox(
       return routeErrorResponse(err, 500)
     }
   } finally {
-    roster.releaseInboxArrival(arrival.id)
+    roster.releaseInboxArrival(arrival.relativePath)
   }
 }
 
@@ -272,8 +273,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       })
       return typedJsonRes<RoutineRouteSuccessByAction['create']>({ ok: true, routine, routines: roster.getRoutines() })
     } catch (err) {
-      const resp = routeErrorResponse(err, 400)
-      return routeErr(errorMessage(err), resp.status, undefined, { routines: roster.getRoutines() })
+      return routeErrorResponseWithExtra(err, 400, { routines: roster.getRoutines() })
     }
   }
   const id = typeof body.id === 'string' ? body.id.trim() : ''
@@ -295,8 +295,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       const routine = await roster.updateRoutine(id, candidate)
       return typedJsonRes<RoutineRouteSuccessByAction['update']>({ ok: true, routine, routines: roster.getRoutines() })
     } catch (err) {
-      const resp = routeErrorResponse(err, 400)
-      return routeErr(errorMessage(err), resp.status, undefined, { routines: roster.getRoutines() })
+      return routeErrorResponseWithExtra(err, 400, { routines: roster.getRoutines() })
     }
   }
   if (action === 'delete') {
@@ -305,7 +304,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       if (!removed) return routeErr(`Routine not found: ${id}`, 404, 'routine_not_found')
       return typedJsonRes<RoutineRouteSuccessByAction['delete']>({ ok: true, deletedId: id, routines: roster.getRoutines() })
     } catch (err) {
-      return routeErrorResponse(err, 500)
+      return routeErrorResponseWithExtra(err, 500, { routines: roster.getRoutines() })
     }
   }
   if (action === 'toggle') {
@@ -317,8 +316,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       if (updated === undefined) return routeErr(`Routine not found: ${id}`, 404, 'routine_not_found')
       return typedJsonRes<RoutineRouteSuccessByAction['toggle']>({ ok: true, routine: updated, routines: roster.getRoutines() })
     } catch (err) {
-      const resp = routeErrorResponse(err, 500)
-      return routeErr(errorMessage(err), resp.status, undefined, { routines: roster.getRoutines() })
+      return routeErrorResponseWithExtra(err, 500, { routines: roster.getRoutines() })
     }
   }
   try {
@@ -334,7 +332,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       routines: roster.getRoutines(),
     })
   } catch (err) {
-    return routeErrorResponse(err, 500)
+    return routeErrorResponseWithExtra(err, 500, { routines: roster.getRoutines() })
   }
 }
 
@@ -343,6 +341,7 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
   if (body === undefined) return routeErr('Invalid JSON body.', 400, 'invalid_json')
   const shapeErr = checkOptionalFields(body, {
     strings: ['action', 'title', 'brief', 'originSessionId', 'initialSeat', 'initialTaskTitle', 'matterId', 'itemId', 'answer'],
+    stringRecords: ['answers'],
   })
   if (shapeErr !== undefined) return shapeErr
   const action = body.action
@@ -403,10 +402,14 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
       if (matterId === '') return routeErr('matterId is required.', 400, 'missing_required')
       const itemId = typeof body.itemId === 'string' && body.itemId.trim() !== '' ? body.itemId.trim() : undefined
       const answer = typeof body.answer === 'string' && body.answer.trim() !== '' ? body.answer.trim() : undefined
+      const answersParsed = optStringRecord(body, 'answers')
+      if (!answersParsed.ok) return answersParsed.response
+      const answers = answersParsed.value
       const matter = await roster.answerMatterPendingItems({
         matterId,
         ...(itemId !== undefined ? { itemId } : {}),
         ...(answer !== undefined ? { answer } : {}),
+        ...(answers !== undefined ? { answers } : {}),
       })
       return typedJsonRes<MatterRouteSuccessByAction['answer-pending']>({ ok: true, matter, matters: host.getMatters() })
     }

@@ -241,6 +241,7 @@ export function routineScheduleMatchesSpec(
 ): boolean {
   const sched = routine.schedule
   if (sched === undefined) return false
+  if (row.title !== undefined && row.title !== `[Routine] ${routine.title}`) return false
   if (row.prompt !== undefined && row.prompt !== routine.prompt) return false
   if (row.kind !== undefined && row.kind !== sched.kind) return false
   if (row.timeZone !== undefined && !sameTimeZone(row.timeZone, sched.timeZone)) return false

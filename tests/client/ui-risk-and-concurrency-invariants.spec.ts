@@ -771,22 +771,16 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
     view.unmount()
   })
 
-  it('confirm all with every pending answer filled sends no zero-item bulk call (BUG-1105)', async () => {
+  it('confirm all sends one batch answer-pending request, preserves answers until commit, and clears only the committed matter', async () => {
     const calls: Array<Record<string, unknown>> = []
+    let resolveAnswer: ((res: Response) => void) | undefined
     const store = new CabinetClientStore(async (url, init) => {
       if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
       if (url === 'api/cabinet.matter' && init?.method === 'POST') {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
         calls.push(body)
         if (body.action === 'answer-pending') {
-          return jsonRes({
-            ok: true,
-            matter: {
-              matterId: 'm-1105', title: 't', originSessionId: 's-1', sessionId: 's-m', status: 'turned',
-              createdAt: '2026-12-27T00:00:00Z', updatedAt: '2026-12-27T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [],
-            },
-            matters: [],
-          })
+          return new Promise<Response>((resolve) => { resolveAnswer = resolve })
         }
         return jsonRes({ ok: true })
       }
@@ -799,27 +793,100 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
         { id: 'i2', label: 'Two', source: 'deliverable' },
       ],
     }
+    const otherMatter = {
+      matterId: 'm-2000',
+      pendingItems: [{ id: 'i9', label: 'Other', source: 'deliverable' }],
+    }
+    const Wrapper = () => {
+      const [answers, setAnswers] = React.useState<Readonly<Record<string, string>>>({
+        'm-1105:i1': 'A',
+        'm-1105:i2': 'B',
+        'm-2000:i9': 'keep me',
+      })
+      return React.createElement(
+        React.Fragment,
+        null,
+        renderMatterPendingBlock({
+          store, matter, lang: 'zh', answers, setAnswers, testIdPrefix: 't', run: (work) => { void work() },
+        }),
+        renderMatterPendingBlock({
+          store, matter: otherMatter, lang: 'zh', answers, setAnswers, testIdPrefix: 'o', run: (work) => { void work() },
+        }),
+      )
+    }
+    const view = render(React.createElement(Wrapper))
+    fireEvent.click(view.getByTestId('t-pending-all-m-1105'))
+    await waitFor(() => { expect(calls).toHaveLength(1) })
+    expect(calls[0]).toEqual({
+      action: 'answer-pending',
+      matterId: 'm-1105',
+      answers: { i1: 'A', i2: 'B' },
+    })
+    // No per-item request was sent, and the typed answers stay visible until the batch commits.
+    expect(calls.some(c => c.itemId !== undefined)).toBe(false)
+    expect((view.getByTestId('t-pending-input-i1') as HTMLInputElement).value).toBe('A')
+    expect((view.getByTestId('o-pending-input-i9') as HTMLInputElement).value).toBe('keep me')
+    await act(async () => {
+      resolveAnswer!(jsonRes({
+        ok: true,
+        matter: {
+          matterId: 'm-1105', title: 't', originSessionId: 's-1', sessionId: 's-m', status: 'turned',
+          createdAt: '2026-12-27T00:00:00Z', updatedAt: '2026-12-27T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [],
+        },
+        matters: [],
+      }))
+      await Promise.resolve(); await Promise.resolve()
+    })
+    await waitFor(() => { expect((view.getByTestId('t-pending-input-i1') as HTMLInputElement).value).toBe('') })
+    expect((view.getByTestId('t-pending-input-i2') as HTMLInputElement).value).toBe('')
+    expect((view.getByTestId('o-pending-input-i9') as HTMLInputElement).value).toBe('keep me')
+    expect(calls).toHaveLength(1)
+    view.unmount()
+  })
+
+  it('confirm all sends one batch request for partial or blank answers (no per-item or zero-item bulk calls)', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url === 'api/cabinet.matter' && init?.method === 'POST') {
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+        calls.push(body)
+        return jsonRes({
+          ok: true,
+          matter: {
+            matterId: 'm-1105', title: 't', originSessionId: 's-1', sessionId: 's-m', status: 'turned',
+            createdAt: '2026-12-27T00:00:00Z', updatedAt: '2026-12-27T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [],
+          },
+          matters: [],
+        })
+      }
+      return jsonRes({ ok: true })
+    })
+    const matter = {
+      matterId: 'm-1105',
+      pendingItems: [
+        { id: 'i1', label: 'One', source: 'deliverable' },
+        { id: 'i2', label: 'Two', source: 'deliverable' },
+      ],
+    }
     const renderBlock = (answers: Readonly<Record<string, string>>): React.ReactElement => {
       const Wrapper = () => renderMatterPendingBlock({
-        store, matter, lang: 'zh', answers, setAnswers: () => {}, testIdPrefix: 't', run: (work) => { void work },
+        store, matter, lang: 'zh', answers, setAnswers: () => {}, testIdPrefix: 't', run: (work) => { void work() },
       })
       return React.createElement(Wrapper)
     }
-    const view = render(renderBlock({ 'm-1105:i1': 'A', 'm-1105:i2': 'B' }))
-    fireEvent.click(view.getByTestId('t-pending-all-m-1105'))
-    await waitFor(() => { expect(calls.some(c => c.itemId === 'i2')).toBe(true) })
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(calls.map(c => c.itemId)).toEqual(['i1', 'i2'])
-    view.unmount()
-
-    calls.length = 0
     const partial = render(renderBlock({ 'm-1105:i1': 'A' }))
     fireEvent.click(partial.getByTestId('t-pending-all-m-1105'))
-    await waitFor(() => { expect(calls.length).toBe(2) })
-    expect(calls[0]).toMatchObject({ action: 'answer-pending', itemId: 'i1', answer: 'A' })
-    expect(calls[1]).toMatchObject({ action: 'answer-pending', matterId: 'm-1105' })
-    expect(calls[1]?.itemId).toBeUndefined()
+    await waitFor(() => { expect(calls).toHaveLength(1) })
+    expect(calls[0]).toEqual({ action: 'answer-pending', matterId: 'm-1105', answers: { i1: 'A' } })
     partial.unmount()
+
+    calls.length = 0
+    const blank = render(renderBlock({}))
+    fireEvent.click(blank.getByTestId('t-pending-all-m-1105'))
+    await waitFor(() => { expect(calls).toHaveLength(1) })
+    expect(calls[0]).toEqual({ action: 'answer-pending', matterId: 'm-1105' })
+    blank.unmount()
   })
 
   it('AmbientDock and MemoryHubPanel gate confidentialContext MemoryProposalRecord behind explicit review & confirmConfidential', async () => {

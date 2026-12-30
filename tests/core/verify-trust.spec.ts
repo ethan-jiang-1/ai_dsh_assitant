@@ -160,7 +160,8 @@ describe('Round-5 S2 BUG-850 host-recomputed receipt row display', () => {
     const v = writeTinyBundle(root, '# 概率报告\n\n概率 1e-21。\n', [
       { label: '概率', value: 1e-21, script: '0.000000000000000000001' },
     ])
-    expect(v?.trust).toBe('host-recomputed')
+    // F4=A: seat-written verification.json is display-only → seat-declared (no green badge).
+    expect(v?.trust).toBe('seat-declared')
     expect(v?.rows?.[0]?.value).not.toBe('0')
     expect(v?.rows?.[0]?.value).toBe(String(1e-21))
   })
@@ -177,13 +178,14 @@ describe('Round-5 S2 BUG-850 host-recomputed receipt row display', () => {
     expect(tiny?.rows?.[0]?.value).toBe(String(1e-21))
   })
 
-  it('时序: host-recomputed 绿表显示真值', () => {
+  it('时序: 席位自报行保留真值但不再授绿标（F4=A）', () => {
     const root = tempRoot('r5-850-time-')
     const v = writeTinyBundle(root, '# 概率报告\n\n概率 1e-21。\n', [
       { label: '概率', value: 1e-21, script: '0.000000000000000000001' },
     ])
-    expect(v?.trust).toBe('host-recomputed')
-    expect(v?.rows?.[0]?.ok).toBe(true)
+    expect(v?.trust).toBe('seat-declared')
+    expect(v?.rows?.[0]?.ok).toBeUndefined()
+    expect(v?.trustReason).toContain('verify_deliverable')
     expect(Number(v?.rows?.[0]?.value)).toBeCloseTo(1e-21, 30)
   })
 })

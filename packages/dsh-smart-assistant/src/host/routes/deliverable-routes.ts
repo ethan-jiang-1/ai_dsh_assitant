@@ -15,12 +15,12 @@ import { isReliableMatterDispatchDir, type CabinetDeliverableAttribution } from 
 import type { DeliverableGetResponse, SourceGetResponse } from '../../shared/cabinet-routes-contract.ts'
 import {
   getDeliverableProvenanceSignature,
+  getVerificationReceiptSourceSignature,
   getVerificationReceiptsSignature,
+  inspectHostVerificationReceipt,
   isSafeRegularFileInDir,
-  normalizeReceiptDir,
   readHostDeliverableProvenance,
   readHostVerificationReceiptMeta,
-  readMatchingHostVerificationReceipt,
 } from '../host-fs-gateway.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
@@ -67,6 +67,7 @@ interface BundleCacheEntry {
   mtimeMs: number
   fileSig: string
   receiptsSig: string
+  sourceSig: string
   provenanceSig: string
   fallbackSig: string
   seatsSig: string
@@ -89,12 +90,13 @@ function resolveDeliverableAttribution(
     readonly verifierSeatId?: string
     readonly explicitAuthor?: boolean
     readonly trust: VerificationTrust
+    readonly receiptStale?: boolean
   } | undefined,
   fallback?: DeliverableAttributionFallback,
   activeFileName?: string,
 ): CabinetDeliverableAttribution {
   const prov = readHostDeliverableProvenance(dataDir, dir)
-  const receiptMeta = readHostVerificationReceiptMeta(dataDir, dir)
+  const receiptMeta = readHostVerificationReceiptMeta(dataDir, dir, activeFileName)
   const matters = fallback?.matters ?? []
   const mattersById = new Map(matters.map(m => [m.matterId, m]))
   const reliableDispatches = (fallback?.dispatches ?? []).filter(d =>
@@ -118,15 +120,14 @@ function resolveDeliverableAttribution(
     ?? (authorSeatId ? seats.find(s => s.id === authorSeatId)?.displayName : undefined)
     ?? (authorSeatId === verify?.authorSeatId ? verify?.authorLabel : undefined)
 
-  const receiptMatchesFile = receiptMeta !== undefined
-    && (activeFileName === undefined
-      || receiptMeta.fileName === undefined
-      || normalizeReceiptDir(receiptMeta.fileName) === normalizeReceiptDir(activeFileName))
-  const receiptStale = verify?.trust !== 'host-recomputed' && receiptMatchesFile
+  // `readHostVerificationReceiptMeta` already filters to the active file (when one is shown);
+  // any remaining historical receipt that failed validation marks the bundle stale.
+  const receiptStale = verify?.receiptStale === true
+    || (verify?.trust !== 'host-recomputed' && receiptMeta !== undefined)
   const verifierSeatId = verify?.trust === 'host-recomputed'
     ? verify.verifierSeatId
     : receiptStale
-      ? receiptMeta.seatId
+      ? receiptMeta?.seatId
       : activeFileName === undefined
         ? prov?.verifierSeatIds.at(-1)
         : undefined
@@ -240,6 +241,7 @@ export function listDeliverableBundles(
       const full = join(root, entry.name)
       const cacheKey = `${dataDirKey}\0${full}`
       const mtimeMs = entry.mtimeMs
+      const sourceSig = getVerificationReceiptSourceSignature(dataDir, deskDir, dirRel)
       const cached = bundleCache.get(cacheKey)
       const sigOf = (files: readonly string[]): string => files.map((f) => {
         const fileRel = asRelativePath(`${dirRel}/${f}`)
@@ -252,6 +254,7 @@ export function listDeliverableBundles(
         && cached.mtimeMs === mtimeMs
         && cached.fileSig === sigOf(cached.item.files)
         && cached.receiptsSig === receiptsSig
+        && cached.sourceSig === sourceSig
         && cached.provenanceSig === provenanceSig
         && cached.fallbackSig === fallbackSig
         && cached.seatsSig === seatsSig
@@ -296,7 +299,7 @@ export function listDeliverableBundles(
         factCount: countFactBullets(bundle.primaryContent || bundle.readmeContent || ''),
         ...attribution,
       }
-      bundleCache.set(cacheKey, { mtimeMs, fileSig: sigOf(item.files), receiptsSig, provenanceSig, fallbackSig, seatsSig, item })
+      bundleCache.set(cacheKey, { mtimeMs, fileSig: sigOf(item.files), receiptsSig, sourceSig, provenanceSig, fallbackSig, seatsSig, item })
       items.push({ ...item, mtimeMs })
       if (bundleCache.size > 500) bundleCache.clear()
     }
@@ -325,14 +328,18 @@ export function parseDeliverableVerification(
   /** BUG-116: only `host-recomputed` may be presented as「已机械复核」. */
   readonly trust: VerificationTrust
   readonly trustReason?: string
+  /** F4=A: a historical host receipt for this file no longer matches the body/sources. */
+  readonly receiptStale?: boolean
 } | undefined {
   const verifyFile = files.find(f => /^verif(?:y|ication)\.json$/iu.test(f))
   const candidates = readmeContent !== undefined && readmeContent !== documentText ? [documentText, readmeContent] : [documentText]
-  const hostReceipt = readMatchingHostVerificationReceipt(dataDir, dir, candidates, (fileName) => {
+  const inspection = inspectHostVerificationReceipt(dataDir, dir, candidates, (fileName) => {
     const f = readDeliverableFileExact(deskDir, dir, fileName)
     return f.ok ? f.content : undefined
-  }, activeFileName)
-  // BUG-409: an intact cryptographic host receipt outranks self-declared verification.json metadata.
+  }, activeFileName, deskDir)
+  const hostReceipt = inspection.receipt
+  // F4=A single trust source: only an intact host `verify_deliverable` receipt may grant
+  // `host-recomputed`; a seat-written `verification.json` is always `seat-declared`.
   if (hostReceipt !== undefined) {
     let authorSeatId: string | undefined
     let authorLabel: string | undefined
@@ -360,17 +367,26 @@ export function parseDeliverableVerification(
       trust: 'host-recomputed',
     }
   }
-  if (verifyFile === undefined) return undefined
+  const staleReason = inspection.stale ? (inspection.staleReason ?? '正文已变动，原宿主核验回执已失效') : undefined
+  if (verifyFile === undefined) {
+    if (staleReason === undefined) return undefined
+    // Historical host receipt exists for this file but the body (or a referenced source) drifted:
+    // fail closed with an explicit seat-declared row instead of silently dropping the warning.
+    return { rows: [], trust: 'seat-declared', trustReason: staleReason, receiptStale: true }
+  }
   const bundleDir = resolveCanonicalSync(join(deskDir, dir), '/')
+  const staleFields = staleReason === undefined ? {} : { receiptStale: true as const, trustReason: staleReason }
   if (!isSafeRegularFileInDir(bundleDir, verifyFile)) {
     return {
       rows: [],
       trust: 'seat-declared',
-      trustReason: `${verifyFile} 为软链或非普通文件，拒绝机械核验（已降级为席位自报）`,
+      ...(staleReason !== undefined
+        ? staleFields
+        : { trustReason: `${verifyFile} 为软链或非普通文件，拒绝机械核验（已降级为席位自报）` }),
     }
   }
   const raw = readDeliverableFile(deskDir, dir, verifyFile)
-  if (!raw.ok) return undefined
+  if (!raw.ok) return staleReason === undefined ? undefined : { rows: [], trust: 'seat-declared', ...staleFields }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw.content)
@@ -378,14 +394,18 @@ export function parseDeliverableVerification(
     return {
       rows: [],
       trust: 'seat-declared',
-      trustReason: `${verifyFile} JSON 损坏或被截断，无法机械核验（已降级为席位自报）`,
+      ...(staleReason !== undefined
+        ? staleFields
+        : { trustReason: `${verifyFile} JSON 损坏或被截断，无法机械核验（已降级为席位自报）` }),
     }
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return {
       rows: [],
       trust: 'seat-declared',
-      trustReason: `${verifyFile} 结构非法（非 JSON 对象），已降级为席位自报`,
+      ...(staleReason !== undefined
+        ? staleFields
+        : { trustReason: `${verifyFile} 结构非法（非 JSON 对象），已降级为席位自报` }),
     }
   }
   const rec = parsed as Record<string, unknown>
@@ -393,7 +413,9 @@ export function parseDeliverableVerification(
     return {
       rows: [],
       trust: 'seat-declared',
-      trustReason: `${verifyFile} checks 字段格式非法，已降级为席位自报`,
+      ...(staleReason !== undefined
+        ? staleFields
+        : { trustReason: `${verifyFile} checks 字段格式非法，已降级为席位自报` }),
     }
   }
   const header = typeof rec.summary === 'string' && rec.summary.trim() !== '' ? rec.summary.trim() : undefined
@@ -483,7 +505,9 @@ export function parseDeliverableVerification(
       : [arithmetic.kind === 'corrupt' ? `算术复核无法执行：${arithmetic.reason}` : `算术复核结论：${arithmetic.kind}`]
   for (const entry of totals) internalRows.push({ label: entry.label, value: formatVerifiedNumber(entry.value), source: 'total' })
   for (const entry of figures) internalRows.push({ label: entry.label, value: formatVerifiedNumber(entry.value), source: 'figure' })
-  if (internalRows.length === 0 && malformedProblems.length === 0) return undefined
+  if (internalRows.length === 0 && malformedProblems.length === 0) {
+    return staleReason === undefined ? undefined : { rows: [], trust: 'seat-declared', ...staleFields }
+  }
   // BUG-116/135/367: the host re-derives what it can; seat-written `checks[]` never earn `ok: true`
   // even when sharing a label with a verified figure, `rec.summary` never overrides host header, and
   // failed checks or malformed arithmetic entries downgrade the bundle to「席位自报」.
@@ -497,20 +521,21 @@ export function parseDeliverableVerification(
     ...arithmeticProblems,
   ]
   const assessment = assessSeatVerification({ documentText, declared, declaredTotalProblems })
-  const verifiedLabels = new Set(assessment.verified)
-  const honouredRows: DeliverableVerifyRow[] = assessment.trust === 'host-recomputed'
-    ? internalRows.map(row => (row.source !== 'check' && verifiedLabels.has(row.label) ? { label: row.label, value: row.value, ok: true } : { label: row.label, value: row.value }))
-    : internalRows.map(row => ({ label: row.label, value: row.value }))
-  const derivedHeader = assessment.trust === 'host-recomputed'
-    ? `${String(assessment.verified.length)}/${String(totalDeclaredArithmetic)} 算术核验通过`
-    : header
+  // F4=A: a self-written verification.json is a CLAIM for row display + author metadata only.
+  // The host may still recompute arithmetic to explain why a claim is weak, but only an intact
+  // host receipt (checked above) can award `host-recomputed`; this path is always `seat-declared`.
+  const honouredRows: DeliverableVerifyRow[] = internalRows.map(row => ({ label: row.label, value: row.value }))
+  const downgradeReason = staleReason
+    ?? assessment.downgradeReason
+    ?? '仅宿主 verify_deliverable 回执可授予「宿主复算」绿标；verification.json 为席位自报材料'
   return {
-    ...(derivedHeader === undefined ? {} : { header: derivedHeader }),
+    ...(header === undefined ? {} : { header }),
     rows: honouredRows,
     ...(authorSeatId === undefined ? {} : { authorSeatId, explicitAuthor: true }),
     ...(authorLabel === undefined ? {} : { authorLabel }),
-    trust: assessment.trust,
-    ...(assessment.downgradeReason === undefined ? {} : { trustReason: assessment.downgradeReason }),
+    trust: 'seat-declared',
+    trustReason: downgradeReason,
+    ...(staleReason === undefined ? {} : { receiptStale: true }),
   }
 }
 
@@ -523,7 +548,20 @@ export function handleDeliverable(
   const dir = sp.get('dir') ?? ''
   const reqFile = sp.get('file')?.trim() || undefined
   const bundle = readDeliverableBundle(host.deskDir, dir, reqFile)
-  if (!bundle.ok) return typedJsonRes<DeliverableGetResponse>(bundle, 404)
+  if (!bundle.ok) {
+    // /api error contract: escaped → 403, invalid → 400, missing/unreadable → 404/422.
+    const status = bundle.errorCode === 'escaped' ? 403 : bundle.errorCode === 'invalid' ? 400 : bundle.errorCode === 'unreadable' ? 422 : 404
+    return typedJsonRes<DeliverableGetResponse>(bundle, status)
+  }
+  if (reqFile !== undefined && !bundle.files.includes(reqFile)) {
+    // An explicit `?file=` that vanished must not silently fall back to the primary file: the
+    // client relies on the 404 to keep its bundle-error banner reachable.
+    return typedJsonRes<DeliverableGetResponse>({
+      ok: false,
+      reason: `artifact not found in bundle: ${reqFile}`,
+      errorCode: 'not_found',
+    }, 404)
+  }
   const canonicalDir = bundle.dir
   const fullPrimaryText = readFullBundleText(
     host.deskDir,
@@ -566,6 +604,7 @@ export function handleDeliverable(
           rows: verification.rows,
           trust: verification.trust,
           ...(verification.trustReason !== undefined ? { trustReason: verification.trustReason } : {}),
+          ...(verification.receiptStale === true ? { receiptStale: true } : {}),
         },
       }
       : {}),

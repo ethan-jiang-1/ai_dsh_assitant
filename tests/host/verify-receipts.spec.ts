@@ -104,7 +104,7 @@ describe('Round-4 R4 verify host receipts', () => {
     expect(item?.verificationTrust).toBe('host-recomputed')
   })
 
-  it('a seat-written verification whose figure sits past the preview cap is still host-recomputed', async () => {
+  it('a seat-written verification whose figure sits past the preview cap stays seat-declared (F4=A)', async () => {
     const { h } = await harnessWithChief()
     const dir = join(h.deskDir, 'deliverables', 'r4-bigseat')
     mkdirSync(dir, { recursive: true })
@@ -117,8 +117,8 @@ describe('Round-4 R4 verify host receipts', () => {
 
     const listed = listDeliverableBundles(h.host.dataDir, h.host.deskDir, h.host.getManifest().seats)
     const item = listed.find(entry => entry.dir === 'deliverables/r4-bigseat')
-    expect(item?.verificationTrust).toBe('host-recomputed')
-    expect(item?.verified).toBe(true)
+    expect(item?.verificationTrust).toBe('seat-declared')
+    expect(item?.verified).toBe(false)
   })
 
   it('handleDeliverable does not stamp README.md host-recomputed receipt onto another unverified file in the same dir', async () => {

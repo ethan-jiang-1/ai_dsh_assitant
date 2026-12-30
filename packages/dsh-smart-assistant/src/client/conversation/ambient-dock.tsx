@@ -106,10 +106,10 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
       && dockErr == null
     if (!isPrimary || nothingToShow) return null
 
-    const run = (work: Promise<unknown>): void => {
+    const run = (work: () => Promise<unknown>): void => {
       lock(() => {
         setDockErr(undefined)
-        return work.catch((e: unknown) => {
+        return work().catch((e: unknown) => {
           const m = fmtErr(e, lang)
           setDockErr(m)
         })
@@ -227,9 +227,9 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
                   openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr)
                   return
                 }
-                run(store.resolveConflict(topConflict.id, 'accept_proposed'))
+                run(() => store.resolveConflict(topConflict.id, 'accept_proposed'))
               }, 'dsha-dock-conflict-accept', { dis: busy }),
-              dBtn(t('保留原样', 'Keep'), () => { run(store.resolveConflict(topConflict.id, 'keep_existing')) }, 'dsha-dock-conflict-keep', { ghost: true, dis: busy }),
+              dBtn(t('保留原样', 'Keep'), () => { run(() => store.resolveConflict(topConflict.id, 'keep_existing')) }, 'dsha-dock-conflict-keep', { ghost: true, dis: busy }),
             ) : null}
             {dispatches.length > 0 ? pill(
               'dsha-dock-dispatches',
@@ -242,7 +242,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
               focusDsp != null && dispatches.length > 1 ? cnt('dsha-dock-dispatches-count', `(+${dispatches.length - 1})`) : null,
               focusDsp?.status === 'waiting_approval' && focusDsp.toSessionId ? dBtn(t('去确认', 'Review'), () => { openSpecialistTarget(ctx, focusDsp) }) : null,
               focusDsp?.status === 'interrupted'
-                ? dBtn('×', () => { run(store.dismissDispatch(focusDsp.dispatchId)) }, 'dsha-dock-dismiss-dispatch', { ghost: true, dis: busy })
+                ? dBtn('×', () => { run(() => store.dismissDispatch(focusDsp.dispatchId)) }, 'dsha-dock-dismiss-dispatch', { ghost: true, dis: busy })
                 : dBtn(t('详情', 'View'), () => ctx.layout?.selectPanel(CABINET_PANEL_ID), undefined, { ghost: true }),
             ) : null}
             {topArrival ? pill(
@@ -252,9 +252,9 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
               <>{NIcon('DeliverDoc', 14)}{topArrival.fileName}</>,
               arrivals.length > 1 ? cnt('dsha-dock-inbox-count', `(+${arrivals.length - 1})`) : null,
               dBtn(inboxDispatchLabel(state, lang), () => {
-                run(store.inboxOp(topArrival.id, 'dispatch').then((res) => { notifyInboxDispatched(ctx, state, res, activeSid, lang) }))
+                run(() => store.inboxOp(topArrival.id, 'dispatch').then((res) => { notifyInboxDispatched(ctx, state, res, activeSid, lang) }))
               }, 'dsha-dock-inbox-dispatch', { dis: busy }),
-              dBtn(t('忽略', 'Dismiss'), () => { run(store.inboxOp(topArrival.id, 'dismiss')) }, 'dsha-dock-inbox-dismiss', { ghost: true, dis: busy }),
+              dBtn(t('忽略', 'Dismiss'), () => { run(() => store.inboxOp(topArrival.id, 'dismiss')) }, 'dsha-dock-inbox-dismiss', { ghost: true, dis: busy }),
             ) : null}
             {topProp ? pill(
               'dsha-dock-memory',
@@ -271,7 +271,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
                     return
                   }
                   const propKey = dismissKey(activeSid, topProp.id)
-                  run(store.resolveMemoryProposal(topProp.id, 'confirm').then((r) => {
+                  run(() => store.resolveMemoryProposal(topProp.id, 'confirm').then((r) => {
                     if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入。', 'Frozen as a memory conflict; nothing was written.'))
                     confirmedInDock.add(propKey)
                     while (confirmedInDock.size > 200) {
@@ -284,7 +284,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
                 'dsha-dock-mem-confirm',
                 { dis: busy },
               ) : null,
-              topProp.status === 'pending' ? dBtn(t('忽略', 'Ignore'), () => { run(store.resolveMemoryProposal(topProp.id, 'dismiss')) }, 'dsha-dock-mem-dismiss', { ghost: true, dis: busy }) : null,
+              topProp.status === 'pending' ? dBtn(t('忽略', 'Ignore'), () => { run(() => store.resolveMemoryProposal(topProp.id, 'dismiss')) }, 'dsha-dock-mem-dismiss', { ghost: true, dis: busy }) : null,
               topProp.status === 'applied'
                 ? dBtn(t('为什么', 'Why'), () => {
                   store.requestMemoryFocus({ tab: 'remembered' })
@@ -298,7 +298,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
                   return
                 }
                 setRevertArm(undefined)
-                run(store.resolveMemoryProposal(topProp.id, 'revert'))
+                run(() => store.resolveMemoryProposal(topProp.id, 'revert'))
               }, 'dsha-dock-mem-revert', { ghost: true, dis: busy }) : null,
               topProp.status === 'applied'
                 ? dBtn('×', () => {
@@ -337,12 +337,12 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
                     return
                   }
                   setPruneArm(undefined)
-                  run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' }))
+                  run(() => store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' }))
                 },
                 'dsha-dock-growth-confirm',
                 { dis: busy },
               ),
-              dBtn(t('忽略', 'Dismiss'), () => { run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'dismiss' })) }, 'dsha-dock-growth-dismiss', { ghost: true, dis: busy }),
+              dBtn(t('忽略', 'Dismiss'), () => { run(() => store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'dismiss' })) }, 'dsha-dock-growth-dismiss', { ghost: true, dis: busy }),
             ) : null}
           </>
         ) : null}
