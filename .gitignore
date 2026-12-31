@@ -62,3 +62,5 @@ coverage/
 
 # Session-written deliverables (cwd=repo by design; uncommitted handoff, see .desk rule)
 /deliverables/
+
+*.png
