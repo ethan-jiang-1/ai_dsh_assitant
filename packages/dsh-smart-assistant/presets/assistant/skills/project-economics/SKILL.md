@@ -44,16 +44,17 @@ risk to be priced.
 
 - Every formula written out term by term; name which line each multiplier lands on. A multiplier on
   the wrong line is a systematic error, not noise.
-- Recompute totals with a deterministic calculation tool (`cabinet_calc`) or shipped script and run
-  `verify_deliverable` before presenting figures, passing each figure's producing expression as its
-  `script` so the host recomputes it rather than trusting the number you typed.
+- Recompute totals with a deterministic calculation tool (`cabinet_calc`) or shipped script; when
+  delivering a file, also run `verify_deliverable` and pass each figure's producing expression as
+  its `script` so the host recomputes it rather than trusting the number you typed.
 - For threshold formulas, substitute the boundary value back in and check which way the verdict goes.
 - Verdict first: sign / sign with conditions (listed) / recommend against — plus a one-line reason.
 
 ## One page, and where it lives
 
-Write the summary memo and supporting calculations under `deliverables/<YYYY-MM-DD>-<slug>/` with
-explicit sources, marked `draft` until the principal approves it.
+When the principal asks for a summary memo file, write it and its supporting calculations under
+`deliverables/<YYYY-MM-DD>-<slug>/` with explicit sources, marked `draft` until the principal
+approves it.
 
 ## Honesty rules
 

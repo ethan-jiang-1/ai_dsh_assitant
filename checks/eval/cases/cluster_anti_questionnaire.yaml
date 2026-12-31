@@ -2,7 +2,7 @@
   suite: anti_questionnaire
   cluster: anti_questionnaire
   core_redline: false
-  clause: [AB-6]
+  clause: [AB-6, AB-4]
   engine: cabinet-host
   preset: cabinet-general
   seat: chief

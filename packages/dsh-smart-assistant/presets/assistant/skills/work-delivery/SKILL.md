@@ -1,6 +1,6 @@
 ---
 name: work-delivery
-description: How to leave one piece of work in the principal's desk or authorized workspace — one dated folder under deliverables/ with a README that records the ask, the evidence, the outputs and what is still open, verified deterministically and declared with present. Load when a task produces a file the principal will keep.
+description: How to leave one piece of work in the principal's desk or authorized workspace — one dated folder under deliverables/ with a README that records the ask, the evidence, the outputs and what is still open, verified deterministically and declared with present. Load only when the principal explicitly asks for a file, report, or package, or the task names a deliverable the principal will keep.
 whenToUse: The piece of work will leave a file or a decision package the principal should open, share, or archive. Not for an answer that lives only in the conversation, and not for a one-line reply.
 ---
 
@@ -22,6 +22,11 @@ Write it under the desk or authorized workspace root:
 - One folder per piece of work, not one folder per file and not one giant folder per week.
 - If the principal already has a `deliverables/` folder, put the run inside it; do not rename or
   reorganize their files.
+- When the principal names the target path, use it directly. Do not run repeated glob or directory
+  discovery probes before writing; creating the file creates the missing directory.
+- A source-backed calculation or analysis is still L1 when no file was requested: answer in chat.
+  Do not create a deliverable folder or an extra Matter just to store a chat answer; genuine
+  multi-step or multi-matter work still follows the normal Matter-opening rules.
 - Do not create an empty folder. If the answer needs no file, answer in the conversation and load
   nothing.
 - Numbered files must stay label-consistent: a link label and its target file must carry the same
@@ -73,9 +78,9 @@ rewrite them.
 
 ## Stop condition
 
-If the principal asks for a quick answer, shares a casual thought, or has provided zero data/files
-for a blank template, answer concisely in chat and stop. NEVER manufacture empty placeholder forms
-or folders under `deliverables/` to look productive. The folder exists ONLY when there are real
-source-backed outputs or an explicit request for a file deliverable worth keeping. A request to
-output a table, plan, or itinerary is not by itself a request for a file: with no real source data
-and no named file, answer in chat.
+If the principal asks for a quick answer, shares a casual thought, or has not asked for a file,
+report, or package and named none, answer concisely in chat and stop. NEVER manufacture empty
+placeholder forms or folders under `deliverables/` to look productive. A request to output a
+table, plan, itinerary, calculation, or draft is not by itself a request for a file; real source
+data alone does not make a file deliverable. The folder exists ONLY when the principal explicitly
+asks for a file, report, or package, or the task names a deliverable worth keeping.

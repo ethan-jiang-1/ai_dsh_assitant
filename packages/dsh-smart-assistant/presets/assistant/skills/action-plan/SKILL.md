@@ -29,8 +29,8 @@ A plan is a promise with a stop condition. Lists without owners are not plans.
 
 ## Land the plan so it outlives the conversation
 
-A plan that lives only in this reply is hard to review later. Once the shape is agreed (or the
-principal asks for it to be recorded):
+A plan that lives only in this reply is hard to review later. When the principal explicitly asks
+for the plan to be recorded in a file:
 
 1. Write the plan under `deliverables/<YYYY-MM-DD>-<slug>/` with a short `README.md` naming the
    four fields per action, sequence and dependencies, deferrals with reasons, and sources; load

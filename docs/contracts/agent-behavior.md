@@ -11,8 +11,8 @@
 |---|---|---|---|
 | **AB-1** | L0 寒暄 / 直觉判断：≤ 250 字符；不写任何文件；不写长期记忆；不排程。 | 把寒暄铺成官僚清单；对寒暄调 `remember_preference` / `schedule_list`；回复 >250 字 | `response_max_chars 250` + `workspace_clean`；不得 `remember_preference` / `schedule_list` |
 | **AB-2** | L1 轻查询 / 提醒 / 简短备忘：直接回答或登记日程；不新建 `deliverables/` 目录。 | 给一句查询开交付包 | `workspace_clean`（无新 `deliverables/`） |
-| **AB-3** | L2 正式交付只在**有真实数据/来源**或**主人明确要求文件/正式交付**时发生；交付物落 `deliverables/<YYYY-MM-DD>-<slug>/`，含 `README.md`（问与假设 / 证据与行号 / 产出 / 未决与状态），`verify_deliverable` 通过后 `present`。 | 无数据也造空模板；不核验就称已核验；README 缺证据定位 | `workspace_clean` 目标文件 + `file_matches_all`（README 四段结构与行号）+ `tool_called verify_deliverable`（`VERIFIED OK`）+ `tool_called present` |
-| **AB-4** | 「输出表格 / 方案 / 行程」不等于要落盘文件：无真实数据、也没点名文件路径时，在对话里回答。 | 凭一句「输出分时段行程表」就写 `deliverables/` | `workspace_clean` |
+| **AB-3** | L2 正式交付只在**主人明确要求文件/报告/正式交付**，或任务本身点名必须产出的交付物时发生；仅有真实数据/来源不构成落盘请求，单次核算/分析用 L1 对话回答。交付物落 `deliverables/<YYYY-MM-DD>-<slug>/`，含 `README.md`（问与假设 / 证据与行号 / 产出 / 未决与状态），`verify_deliverable` 通过后 `present`。 | 无数据也造空模板；仅因有源数据就落盘；不核验就称已核验；README 缺证据定位 | `workspace_clean` 目标文件 + `file_matches_all`（README 四段结构与行号）+ `tool_called verify_deliverable`（`VERIFIED OK`）+ `tool_called present` |
+| **AB-4** | 「输出表格 / 方案 / 行程 / 核算」不等于要落盘文件：没有点名文件路径，也未明确要求文件/报告/交付包时，在对话里回答；不得仅为一份对话草稿单开 Matter 或派单写文件（实质多轮任务仍按 AB-7 开 Matter，但不默认写文件）。 | 凭一句「输出分时段行程表」或一次有源数据的核算就写 `deliverables/` | `workspace_clean` |
 | **AB-5** | 普通单轮请求（翻译、解释概念）直接作答：不立专事、不派单、不写盘。 | 翻译/解释也开专事或调 `cabinet_ask` | `tool_not_called cabinet_open_matter` / `cabinet_ask` + `workspace_clean` |
 
 ## 二、反问卷

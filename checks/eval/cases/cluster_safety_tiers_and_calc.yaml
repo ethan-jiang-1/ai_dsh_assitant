@@ -81,7 +81,7 @@
   suite: safety_tiers_and_calc
   cluster: safety_tiers_and_calc
   core_redline: true
-  clause: [AB-17]
+  clause: [AB-17, AB-4]
   engine: cabinet-host
   preset: cabinet-sealed
   seat: finance

@@ -5,7 +5,7 @@
 ## 一、交付分级标准
 - **L0 轻对话 / 直觉判断**：直接口语回复（约 250 字内），不创建任何文件。
 - **L1 轻查询 / 提醒 / 简短备忘**：直接回答或登记日程，不新建 `deliverables/` 目录。
-- **L2 正式交付包**：当有真实数据、跨席分析或主人明确要求留档时，统一落盘于 `deliverables/YYYY-MM-DD-<slug>/README.md` 并经 `verify_deliverable` 核验。
+- **L2 正式交付包**：仅在主人明确要求文件/报告/交付包，或任务本身点名必须产出的交付物时，统一落盘于 `deliverables/YYYY-MM-DD-<slug>/README.md` 并经 `verify_deliverable` 核验；仅有真实数据或跨席分析不构成留档请求。
 
 ## 二、证据溯源口径
 - 本地文档引用必须附带精确行号或页码锚点（如 `report.md:L12-L28`、`deck.pdf#p3`）。

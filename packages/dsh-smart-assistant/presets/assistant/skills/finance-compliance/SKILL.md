@@ -41,8 +41,9 @@ Compliant / conditionally compliant (every condition listed) / non-compliant —
 reason each. When this page vetoes, the veto is a fact about process, not a preference about
 numbers; the principal can override the process, but not silently.
 
-To keep a screening: deliver it under `deliverables/<YYYY-MM-DD>-<slug>/` with explicit source
-citations and status marked `draft` until the principal reviews and accepts it.
+When the principal asks to keep a screening as a file: deliver it under
+`deliverables/<YYYY-MM-DD>-<slug>/` with explicit source citations and status marked `draft`
+until the principal reviews and accepts it.
 
 Scope line: money and compliance only. Technical feasibility belongs to engineering, delivery
 sequencing to operations — flag, don't answer.

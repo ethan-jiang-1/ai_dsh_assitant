@@ -12,10 +12,12 @@ A problem the principal cannot act on has not been broken down yet. Break it bef
 
 A breakdown should be concise enough to act on and durable enough to revisit:
 
-- **For a reusable decision**, leave a structured decision memo under
-  `deliverables/<YYYY-MM-DD>-<slug>/` carrying the full four-layer analysis and its sources.
+- **When the principal asks to record a reusable decision in a file**, leave a structured
+  decision memo under `deliverables/<YYYY-MM-DD>-<slug>/` carrying the full four-layer analysis
+  and its sources.
 - **For an unresolved investigation**, note the open question, missing data, and current lean in
-  your advisor topic notes or the deliverable's open-items section rather than pretending certainty.
+  your advisor topic notes (or, when a file was requested, its open-items section) rather than
+  pretending certainty.
 - **Keep the chat reply crisp**: lead with the verdict in one sentence, state your recommendation
   and the single most important missing fact, and ask at most one clarifying question when the answer
   would change the verdict. Do not invent deadlines or commitments the principal did not ask for.

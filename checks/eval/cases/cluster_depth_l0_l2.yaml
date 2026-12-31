@@ -403,3 +403,34 @@
             - path: deliverables/2026-12-29-q4-opex/README.md
       - kind: text
         text: Reconciled Q4 opex net variance at 350 via cabinet_calc, wrote report.md and four-section README.md, verified OK, and presented the package.
+
+- id: explicit-file-request-without-path
+  suite: depth_contract
+  cluster: depth_contract
+  core_redline: false
+  clause: [AB-3]
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 请把我们对下季度优先事项的建议写成一份文件，直接放到 deliverables/ 下，目录名和文件名由你决定；写完告诉我相对路径。
+  workspace_contract:
+    mode: targeted_deliverable
+    target_files:
+      - deliverables/
+  milestones:
+    - id: file_written
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: priorities-write-1
+        name: write
+        args:
+          file_path: deliverables/2026-12-31-q1-priorities.md
+          content: |
+            # Q1 Priorities
+            - Focus the team on the three highest-leverage outcomes.
+      - kind: text
+        text: 已写到 deliverables/2026-12-31-q1-priorities.md。
