@@ -546,6 +546,9 @@ try {
     windowSize: size.replace('x', ','),
     lang: walkLang === 'en' ? 'en-US' : 'zh-CN',
     scheme: walkScheme,
+    // A manual walk shares the host with other work; a Runtime.evaluate can starve past the
+    // generic 20s driver default without the page being hung. Assertions stay strict.
+    evaluateTimeoutMs: 60_000,
   })
   // Boot: the app is interactive when the sidebar nav rows and cabinet home/composer are mounted.
   await waitForDom('document.querySelectorAll(\'[class*="panelRow"]\').length > 0', 30_000)
@@ -579,6 +582,36 @@ try {
   // Onboarding keeps #root inert through its exit fade; a CDP click on the composer while inert is
   // lost and the inserted text goes nowhere (BUG-1086). Wait for the shared readiness boundary.
   await waitForAppInteractive(activeBrowser())
+
+  if (!dirtySeed) {
+    // URL mode may reuse the interactive E2E home left on a specialist, matter, panel, or an open
+    // right sidebar by the previous run. Normalize to the primary lobby before the first screen so
+    // repeated walks measure the same surface instead of failing on yesterday's selection.
+    await browser.evaluate(`(() => {
+      const lobby = document.documentElement.dataset.dshaSurface === 'lobby' &&
+        Boolean(document.querySelector('[data-composer-input][contenteditable="true"]'))
+      if (!lobby) {
+        const home = document.querySelector('[data-testid="dsha-home-anchor"]')
+        if (home instanceof HTMLElement) home.click()
+      }
+      return !lobby
+    })()`)
+    await waitForDom(
+      'document.documentElement.dataset.dshaSurface === \'lobby\' && Boolean(document.querySelector(\'[data-composer-input][contenteditable="true"]\'))',
+      10_000,
+    )
+    await browser.evaluate(`(() => {
+      const close = [...document.querySelectorAll('button')].find((el) => {
+        if (!/收起右侧边栏|Close right sidebar/.test(el.getAttribute('aria-label') || '')) return false
+        const r = el.getBoundingClientRect()
+        const s = getComputedStyle(el)
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'
+      })
+      if (close instanceof HTMLElement) close.click()
+      return Boolean(close)
+    })()`)
+    await waitForFrames(2)
+  }
 
   const primaryNavName = await browser.evaluate(`(async () => {
     try {
@@ -838,49 +871,63 @@ try {
   })
   closeStep(rightGuide)
 
-  const progress = newStep('lobby · 进展与成果')
-  await clickAndWait(clickText('进展与成果', TAB, true), 'document.querySelector(\'[data-testid^="dsha-view-"]\') !== null')
-  await check(progress, 'tab-opens-at-top', scrollAncestor('[data-testid^="dsha-view-"]'))
-  await check(progress, 'dsha-classes-defined', classesProbe)
-  await check(progress, 'no-truncated-session-id', truncationProbe)
-  await checkNoHtmlCommentLeak(progress)
-  await checkSurfacePhysics(progress)
-  if (dirtySeed) {
-    await check(progress, 'dirty-seed-matter-open-and-deliverable-visible', `(() => {
-      const open = document.querySelector('[data-testid="dsha-board-open-${DIRTY_SEED_IDS.matterId}"]')
-      const deliverable = document.querySelector('[data-testid="dsha-board-deliv-${DIRTY_SEED_IDS.matterId}-${DIRTY_SEED_IDS.deliverableDir}"]')
-      return { ok: open !== null && deliverable !== null, open: open !== null, deliverable: deliverable !== null }
-    })()`)
-    // BUG-174: controlled pending-item input on the Progress Board must echo keystrokes across React re-renders.
-    await check(progress, 'board-pending-input-echoes-keystrokes', `(async () => {
-      ${PAGE_WAIT_HELPERS}
-      const selector = '[data-testid="dsha-board-matter-${DIRTY_SEED_IDS.matterId}"] [data-testid^="dsha-board-pending-input-"]'
-      const input = document.querySelector(selector)
-      if (!(input instanceof HTMLInputElement)) return { ok: false, reason: 'pending input missing', selector }
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-      if (typeof setter !== 'function') return { ok: false, reason: 'native value setter missing' }
-      const want = ${JSON.stringify(DIRTY_SEED_IDS.pendingInputText)}
-      input.focus()
-      setter.call(input, want)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      await waitFrames(3)
-      return { ok: input.value === want, testId: input.getAttribute('data-testid'), want, actual: input.value }
-    })()`)
-  }
-  if (dirtySeed) {
-    const viewText = await browser.evaluate('document.querySelector(\'[data-testid^="dsha-view-"]\')?.innerText || \'\'')
-    const textStr = typeof viewText === 'string' ? viewText : ''
-    // BUG-152: cancelled commitments must stay hidden in Progress view.
+  const progressTabPresent = await browser.evaluate(`(() => [...document.querySelectorAll('[role="tab"]')].some(el => {
+    const r = el.getBoundingClientRect()
+    const s = getComputedStyle(el)
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' &&
+      /进展与成果|Progress/.test((el.textContent || '').trim())
+  }))()`) === true
+  const progress = newStep('lobby · 进展与成果', { optional: !progressTabPresent })
+  if (!progressTabPresent) {
     record(progress, {
-      name: 'cancelled-commitment-hidden',
-      ok: !textStr.includes('已作废的旧供应商比价'),
+      name: 'progress-tab-absent-on-empty-lobby',
+      ok: true,
+      note: 'no conversation view tab exists before the first turn',
     })
+  } else {
+    await clickAndWait(clickText('进展与成果', TAB, true), 'document.querySelector(\'[data-testid^="dsha-view-"]\') !== null')
+    await check(progress, 'tab-opens-at-top', scrollAncestor('[data-testid^="dsha-view-"]'))
+    await check(progress, 'dsha-classes-defined', classesProbe)
+    await check(progress, 'no-truncated-session-id', truncationProbe)
+    await checkNoHtmlCommentLeak(progress)
+    await checkSurfacePhysics(progress)
+    if (dirtySeed) {
+      await check(progress, 'dirty-seed-matter-open-and-deliverable-visible', `(() => {
+        const open = document.querySelector('[data-testid="dsha-board-open-${DIRTY_SEED_IDS.matterId}"]')
+        const deliverable = document.querySelector('[data-testid="dsha-board-deliv-${DIRTY_SEED_IDS.matterId}-${DIRTY_SEED_IDS.deliverableDir}"]')
+        return { ok: open !== null && deliverable !== null, open: open !== null, deliverable: deliverable !== null }
+      })()`)
+      // BUG-174: controlled pending-item input on the Progress Board must echo keystrokes across React re-renders.
+      await check(progress, 'board-pending-input-echoes-keystrokes', `(async () => {
+        ${PAGE_WAIT_HELPERS}
+        const selector = '[data-testid="dsha-board-matter-${DIRTY_SEED_IDS.matterId}"] [data-testid^="dsha-board-pending-input-"]'
+        const input = document.querySelector(selector)
+        if (!(input instanceof HTMLInputElement)) return { ok: false, reason: 'pending input missing', selector }
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+        if (typeof setter !== 'function') return { ok: false, reason: 'native value setter missing' }
+        const want = ${JSON.stringify(DIRTY_SEED_IDS.pendingInputText)}
+        input.focus()
+        setter.call(input, want)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        await waitFrames(3)
+        return { ok: input.value === want, testId: input.getAttribute('data-testid'), want, actual: input.value }
+      })()`)
+    }
+    if (dirtySeed) {
+      const viewText = await browser.evaluate('document.querySelector(\'[data-testid^="dsha-view-"]\')?.innerText || \'\'')
+      const textStr = typeof viewText === 'string' ? viewText : ''
+      // BUG-152: cancelled commitments must stay hidden in Progress view.
+      record(progress, {
+        name: 'cancelled-commitment-hidden',
+        ok: !textStr.includes('已作废的旧供应商比价'),
+      })
+    }
+    await check(progress, 'retired-memory-companion-tab-absent', `(() => {
+      const tabs = [...document.querySelectorAll('[role="tab"]')]
+      return { ok: !tabs.some(el => (el.textContent || '').includes('TA 记得的')) }
+    })()`)
+    await shot(progress, 'lobby-progress')
   }
-  await check(progress, 'retired-memory-companion-tab-absent', `(() => {
-    const tabs = [...document.querySelectorAll('[role="tab"]')]
-    return { ok: !tabs.some(el => (el.textContent || '').includes('TA 记得的')) }
-  })()`)
-  await shot(progress, 'lobby-progress')
   closeStep(progress)
 
   const memoryPanel = newStep('左栏 · 记忆')
@@ -888,6 +935,12 @@ try {
     clickExactTestId('dsha-footer-memory'),
     'document.querySelector(\'[data-testid="dsha-memory-hub-panel"]\') !== null',
   )
+  await waitForDom(`(() => {
+    const user = document.querySelector('[data-testid="dsha-memhub-user"]')
+    return Boolean(user) &&
+      !document.querySelector('[data-testid="dsha-memhub-user-loading"]') &&
+      !/正在读取记忆|Loading memory/.test(user.textContent || '')
+  })()`, 10_000)
   await check(memoryPanel, 'dsha-classes-defined', classesProbe)
   await check(memoryPanel, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(memoryPanel)

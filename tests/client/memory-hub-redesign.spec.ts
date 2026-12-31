@@ -902,4 +902,54 @@ describe('M2 Memory Parse & Dual-Lens Memory Hub', () => {
     expect(plainText).not.toContain('外源上下文')
     view.unmount()
   })
+
+  it('shows a loading state instead of an empty memory card while USER.md is still loading', async () => {
+    const chiefSeat = {
+      id: 'chief', primary: true, displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general',
+      clearance: 'confidential', badge: 'C', color: '#0f766e', canDispatch: true, canConsult: [],
+      skills: [], authorizedDirs: [], currentSessionId: 's-1',
+    }
+    let releaseUserFile!: () => void
+    const userFileGate = new Promise<void>((resolve) => { releaseUserFile = resolve })
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return jsonRes({
+          ok: true, dataDir: '/tmp/d', deskDir: '/tmp/desk',
+          manifest: { schemaVersion: 1, revision: 1, seats: [chiefSeat] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+        })
+      }
+      if (input.startsWith('api/cabinet.file')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        if (key === 'USER.md') {
+          await userFileGate
+          return jsonRes({ ok: true, key, content: '- **沟通偏好**：先给结论\n', sha256: 'sha-u' })
+        }
+        return jsonRes({ ok: true, key, content: '', sha256: 'sha-s' })
+      }
+      return jsonRes({ ok: true })
+    })
+    const unbind = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'zh-CN' }),
+      subscribe: () => () => {},
+    })
+    try {
+      const store = new CabinetClientStore(fetchMock)
+      await store.refresh()
+      const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+      const view = render(React.createElement(Hub))
+      await waitFor(() => { expect(view.queryByTestId('dsha-memhub-user')).toBeTruthy() })
+      const loadingText = view.getByTestId('dsha-memhub-user').textContent ?? ''
+      expect(loadingText).toContain('正在读取记忆')
+      expect(loadingText).not.toContain('还没有记住的个人偏好')
+      releaseUserFile()
+      await waitFor(() => {
+        expect(view.getByTestId('dsha-memhub-user').textContent).toContain('先给结论')
+      })
+      view.unmount()
+    } finally {
+      unbind()
+    }
+  })
 })

@@ -1,0 +1,12 @@
+shot 01-after-cancel.png
+shot 02-after-reopen.png
+{
+  "beforeCancel": "授权目录须为绝对路径或 ~/ 开头。",
+  "afterCancel": "授权目录须为绝对路径或 ~/ 开头。",
+  "afterReopen": {
+    "notice": "授权目录须为绝对路径或 ~/ 开头。",
+    "form": true,
+    "invalid": "true"
+  }
+}
+DIAG {"console":[],"exceptions":[],"failed":[]}

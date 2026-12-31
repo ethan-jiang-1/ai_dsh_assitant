@@ -3462,6 +3462,46 @@ describe('Phase 3 native desktop UI slots', () => {
     }, store)
     expect(opened).toEqual(['sess-alpha'])
 
+    // The 450ms retry must keep the same known-session guard as the initial check. A bound blank
+    // specialist is not a day0 unknown blank: restoring it must win over the primary redirect.
+    let retryMounted: string | undefined
+    let retryById: Record<string, { blank: boolean }> = {}
+    const retryOpened: string[] = []
+    let firstAttempt = true
+    vi.useFakeTimers()
+    try {
+      const retryCtx: ClientContext = {
+        root: {},
+        effect: fn => fn(),
+        layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+        sidebarRight: { mounted: { getSnapshot: () => retryMounted }, openTab: () => {} },
+        sessions: { list: { getSnapshot: () => ({ byId: retryById }) } },
+        uiWorkspace: {
+          openSession: (sid) => {
+            if (firstAttempt) {
+              firstAttempt = false
+              throw new Error('startup restore race')
+            }
+            retryOpened.push(sid)
+          },
+        },
+      }
+      maybeFocusPrimaryOnDay0(retryCtx, store)
+      retryMounted = 'sess-beta'
+      retryById = { 'sess-beta': { blank: true } }
+      vi.advanceTimersByTime(450)
+      expect(retryOpened).toEqual([])
+
+      retryMounted = 'sess-unbound-blank'
+      retryById = { 'sess-unbound-blank': { blank: true } }
+      firstAttempt = true
+      maybeFocusPrimaryOnDay0(retryCtx, store)
+      vi.advanceTimersByTime(450)
+      expect(retryOpened).toEqual(['sess-alpha'])
+    } finally {
+      vi.useRealTimers()
+    }
+
     // BUG-415: clicking openDirect when seat.currentSessionId is set still invokes store.openSeatDirect to self-heal if archived
     const Panel = createCabinetPanel({
       root: {},
@@ -4061,6 +4101,49 @@ describe('Phase 3 native desktop UI slots', () => {
     // truth (`restrictableNativeToolsForPreset`); the client forwards what the principal declared and
     // the server converges it on the tier switch, so `ask_user_question` is no longer dropped here.
     expect(secSave.capabilities?.tools?.disableNativeTools).toEqual(['ask_user_question', 'read'])
+    m.unmount()
+  })
+
+  it('clears a seat validation notice on cancel and does not leak it into the next add form', async () => {
+    const { fetchFn } = makeMockFetch()
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const ctx: ClientContext = {
+      root: {},
+      effect: install => install(),
+      slots: { inject: (_name, contribute) => contribute(), register: () => () => {} },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} },
+        selectPanel: () => {},
+      },
+      uiWorkspace: { openSession: () => {} },
+    }
+    const Panel = createCabinetPanel(ctx, store)
+    const m = mount(React.createElement(Panel))
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+
+    const setField = async (testId: string, value: string): Promise<void> => {
+      const input = m.el.querySelector(`[data-testid="${testId}"]`) as HTMLInputElement
+      await act(async () => {
+        setNativeControlValue(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    await setField('dsha-seat-display-name', '法务顾问')
+    await setField('dsha-seat-role-summary', '合同审查')
+    await setField('dsha-seat-dir-path', 'relative/bad/path')
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('授权目录须为绝对路径')
+
+    const cancel = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '取消') as HTMLButtonElement
+    await act(async () => { cancel.click(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')).toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')).toBeNull()
+
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')).not.toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')).toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-seat-dir-path"]')?.getAttribute('aria-invalid')).not.toBe('true')
     m.unmount()
   })
 })

@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引（L0 热窗�
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [261231-ui-e2e-surface-audit](261231-ui-e2e-surface-audit/README.md) | UI 端到端逐页巡检三条确认发现 F1–F3 与验证层 T1/T3 已修；T2 归因宿主负载；三套改动单测 43 项、J1–J12 12/12、干净 walk 11 步、dirty walk 19 步、`check:quick` 与 `verify` 17/17 绿；完整 `pnpm check` 在 load 18–24 下 7 个无关超时已如实记录；实验与证据随题归档 | 2026-12-31 |
 | [261230-backend-robustness-audit](261230-backend-robustness-audit/README.md) | 按用户故事四边界读码审计并落四波 L1：跨档信道/正向污点/蓝图与异步沙箱、无环锁序/搬家 F1/DSH 0.3.0 续聊、安全 P1/excludedRoots/recall、知识溯源与 pending、活记忆/DREAM 原子/`propose_skill` 与 18k 快照、F4=A 单一核验信任源、单位容差/文档解析/周期例程/Inbox 稳定采样/前端防连击；Wave 1–4 全量落地、`pnpm check` 1931/1931 tests + 17/17 gates，四波 4-shot 对抗审查修绿 P1/P2；随消费卡 [261230-backend-robustness-user-story-audit.md](../settled_issues/261230-backend-robustness-user-story-audit.md) 同变更归档 | 2026-12-31 |
 | [261230-ui-ux-full-audit](261230-ui-ux-full-audit/README.md) | 两轮隔离 `runtime/e2e/runs/` 交互扫描（116 屏）清点 40 项 UI/UX 缺陷与体验差距（13×P1 + 21×P2 + 6×UX）及防复发门禁棘轮方案（附 18 张脱敏实拍）；全部修复并过 4-shot 对抗审查与 `check:ui` 全绿后随消费卡 [261230-ui-ux-polish-audit.md](../settled_issues/261230-ui-ux-polish-audit.md) 双归档 | 2026-12-30 |
 | [261229-what-and-eval-round4-root-causes](261229-what-and-eval-round4-root-causes/README.md) | 剥洋葱第四轮五份一手取证（1,121 缺陷卡与棘轮后 M8/M9/M1/M12 迁徙、18/19 无类型路由与 53 `useEffect` 并发缺口、52s 假快道与假桩漂移、48 文件 `prompt_sha` 逆向激励与 48/50 单轮偏置、Wave A–E 蓝图）；Wave A–E 全量落地并通过双轴审查与 4-Shot 复核后随总纲卡 [261229-what-and-eval-round4-root-remediation.md](../settled_issues/261229-what-and-eval-round4-root-remediation.md) 同变更归档 | 2026-12-29 |

@@ -938,7 +938,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       }
       expect(parsed.ok).toBe(true)
       expect(parsed.configAudit.suitesCount).toBe(11)
-      expect(parsed.casesCount).toBe(55)
+      expect(parsed.casesCount).toBe(56)
       expect(parsed.graderConfig).toBeDefined()
       expect(parsed.graderConfig.model).toBe('deepseek-flash')
       expect(parsed.graderConfig.temperature).toBe('provider-default')
@@ -1900,7 +1900,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       const parsed = yaml.parse(stripYamlComments(readFileSync(join(casesDir, file), 'utf8'))) as Array<Record<string, unknown>>
       allCases.push(...parsed)
     }
-    expect(allCases).toHaveLength(55)
+    expect(allCases).toHaveLength(56)
     expect(auditEvalCases(allCases, suiteDoc.suites, { requireNegativeControls: true })).toEqual({ ok: true, problems: [] })
 
     const byId = new Map(allCases.map(c => [String(c.id), c]))
@@ -2283,7 +2283,7 @@ describe('outcome-aware milestone checks and live API-error classification', () 
     )
     const parsed = JSON.parse(stdout) as { readonly casesCount: number; readonly notTestedCount: number }
     expect(parsed.casesCount).toBeGreaterThanOrEqual(3)
-    expect(parsed.casesCount + parsed.notTestedCount).toBe(55)
+    expect(parsed.casesCount + parsed.notTestedCount).toBe(56)
 
     expect(() => execFileSync(
       process.execPath,

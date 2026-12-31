@@ -1,0 +1,2 @@
+$ node tools/dev/e2e-world.ts clean
+removed: /Users/bowhead/ai_dsh_assitant/runtime/e2e

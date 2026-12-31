@@ -251,6 +251,7 @@ export function createCabinetPanel(
     }
 
     const openDraft = (next: SeatDraft | undefined): void => {
+      setNotice(undefined)
       setDraft(next)
       setDraftKey(k => k + 1)
       setBrowse(undefined)
@@ -517,17 +518,20 @@ export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClient
   const st = store.getSnapshot()
   const sid = findPrimarySeat(st)?.currentSessionId
   if (sid === undefined || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null) return stop
+  const isKnownSession = (snapshot: typeof st, sessionId: string): boolean =>
+    snapshot.manifest.seats.some(s => s.currentSessionId === sessionId)
+    || (snapshot.matters ?? []).some(m => m.sessionId === sessionId)
+    || (snapshot.primaryTopicSessionIds ?? []).includes(sessionId)
   const mounted = mountedSid(ctx)
   if (mounted != null) {
-    const known = st.manifest.seats.some(s => s.currentSessionId === mounted)
-      || (st.matters ?? []).some(m => m.sessionId === mounted)
-      || (st.primaryTopicSessionIds ?? []).includes(mounted)
-    if (known || readOptionalService(ctx, 'sessions')?.list?.getSnapshot().byId?.[mounted]?.blank !== true) return stop
+    if (isKnownSession(st, mounted) || readOptionalService(ctx, 'sessions')?.list?.getSnapshot().byId?.[mounted]?.blank !== true) return stop
   }
   const shouldOpen = (): boolean => {
     if (signal?.aborted || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null) return false
     const cur = mountedSid(ctx)
-    return cur == null || readOptionalService(ctx, 'sessions')?.list?.getSnapshot().byId?.[cur]?.blank === true
+    if (cur == null) return true
+    if (isKnownSession(store.getSnapshot(), cur)) return false
+    return readOptionalService(ctx, 'sessions')?.list?.getSnapshot().byId?.[cur]?.blank === true
   }
   try {
     void ctx.uiWorkspace?.openSession(sid)

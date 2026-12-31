@@ -1,0 +1,16 @@
+SEQ 50 {"sel":"session-5f852e30-f6a5-4137-b2bc-8da58f9f53ca","redirect":false}
+SEQ 100 {"surface":"lobby","sel":"session-5f852e30-f6a5-4137-b2bc-8da58f9f53ca","redirect":false}
+SEQ 200 {"surface":"specialist","sel":"session-5f852e30-f6a5-4137-b2bc-8da58f9f53ca","redirect":false}
+SEQ 550 {"surface":"lobby","sel":"session-e0ca22bd-2da4-413e-b7e5-8bccd24d2ef0","redirect":false}
+
+SET 283 {"sessionId":"session-5f852e30-f6a5-4137-b2bc-8da58f9f53ca"}
+    at Object.o [as setState] (http://127.0.0.1:57279/assets/index-DhwETCdw.js:88:70817)
+    at UiWorkspaceService.replaceMain (<vendor-bundle>)
+    at UiWorkspaceService.restoreSelection (<vendor-bundle>)
+
+SET 657 {"sessionId":"session-e0ca22bd-2da4-413e-b7e5-8bccd24d2ef0"}
+    at Object.o [as setState] (http://127.0.0.1:57279/assets/index-DhwETCdw.js:88:70817)
+    at Proxy.replaceMain (<vendor-bundle>)
+    at Proxy.openSession (<vendor-bundle>)
+shot 01-after-reload.png
+DIAG {"console":[],"exceptions":[],"failed":[]}

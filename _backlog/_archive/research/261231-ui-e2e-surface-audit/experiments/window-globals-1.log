@@ -1,0 +1,11 @@
+["__DSH_BOOT_READY__","__DSH_BOOT__","__DSH_CONTACT_CONFIG__","__DSH_DEV_DIAG_RAW_FETCH__","__DSH_DEV_DIAG__","__DSH_DIRECTORY_PICKER_BACKEND__","__DSH_REMOTE_ACCESS__","__ModuleLoader__","sessionStorage"]
+{
+  "__DSH_CONTACT_CONFIG__": "object contactFormUrl,contactSource",
+  "__DSH_BOOT__": "object rev,release,entries,batches",
+  "__DSH_DIRECTORY_PICKER_BACKEND__": "object kind",
+  "__DSH_REMOTE_ACCESS__": "object type,owner",
+  "__DSH_BOOT_READY__": "object promise,resolve,reject",
+  "__DSH_DEV_DIAG__": "object events",
+  "__DSH_DEV_DIAG_RAW_FETCH__": "function function fetch() { [native code] }"
+}
+moduleLoader {"keys":["mode","pendingQueue","load","create"],"proto":["constructor","__defineGetter__","__defineSetter__","hasOwnProperty","__lookupGetter__","__lookupSetter__","isPrototypeOf","propertyIsEnumerable","toString","valueOf","__proto__","toLocaleString"]}

@@ -595,7 +595,7 @@ try {
   //   - Archive via native Alt+Meta+A shortcut and confirm bidirectional matters.json sync
   //   - Press Alt+Meta+N from Team panel -> returns to primary Lobby with ZERO orphan sessions
   //   - Press Alt+Meta+K -> focuses Action Board search input
-  //   - Open blank 1v1 specialist seat -> send Turn 1 -> Hero unmounts -> dataset.dshaSurface stays 'specialist'
+  //   - Open blank 1v1 specialist seat -> reload keeps 'specialist' -> send Turn 1 -> Hero unmounts -> stays 'specialist'
   {
     // 8a. Reopen archived matter from collapsed 已归档 section
     await page.click('[data-testid="dsha-board-arch-toggle"]', 'J8 expand archived matters')
@@ -665,6 +665,11 @@ try {
       return document.documentElement.dataset.dshaSurface === 'specialist' &&
         Boolean(document.querySelector('[data-testid="dsha-specialist-onboarding"]'))
     `, 'J8 blank specialist onboarding & specialist surface mounted', 15_000)
+    await page.reload()
+    await page.waitFor(`
+      return document.documentElement.dataset.dshaSurface === 'specialist' &&
+        Boolean(document.querySelector('[data-testid="dsha-specialist-onboarding"]'))
+    `, 'J8 blank specialist reload keeps the specialist surface', 15_000)
     await page.submitComposerPrompt('[data-composer-input][contenteditable="true"]', '请帮我查证一下行业云基础设施成本走势。')
     await page.waitFor(`
       const bodyText = document.body?.innerText ?? ''
@@ -675,7 +680,7 @@ try {
     if (surfaceAfterHeroUnmount !== 'specialist') {
       throw new Error(`J8 BUG-387 regression: expected dshaSurface="specialist" after Hero unmount, got "${String(surfaceAfterHeroUnmount)}"`)
     }
-    journeyResults.push({ id: 'J8', title: 'Shortcuts (A/N/K), archive/reopen sync & specialist surface persistence (BUG-211..387)', ok: true, detail: 'reopen->Alt+Meta+A->Alt+Meta+N->Alt+Meta+K->specialist' })
+    journeyResults.push({ id: 'J8', title: 'Shortcuts (A/N/K), archive/reopen sync & specialist surface persistence (BUG-211..387)', ok: true, detail: 'reopen->Alt+Meta+A->Alt+Meta+N->Alt+Meta+K->specialist-blank->reload->specialist' })
   }
 
   // J9 (BUG-397/410/413/432):

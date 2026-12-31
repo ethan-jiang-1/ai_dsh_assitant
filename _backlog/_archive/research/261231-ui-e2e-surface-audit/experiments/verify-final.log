@@ -1,0 +1,20 @@
+$ tsx checks/verify/run.ts
+  ok   wiring: all exported V2 gate cores are wired
+  ok   gate 01: src/core zero @deepseek-ai/* imports, zero hardcoded showcase seat IDs & barrel-only core access
+  ok   gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes; function plugin entries: named name/inject/apply, no export default; protocol constant sync, top-level await & client anti-patterns)
+  ok   gate 03: native ui-sidebar is never disabled
+  ok   gate 04: three-tier capability presets maintain physical isolation
+  ok   gate 05: vendor/dsh submodule pin & semver release tags (archive/* exempt)
+  ok   gate 06: tsconfig resolution, peer dependency pose, running Node floor, --noEmit typecheck & tsconfig.tsx.json
+  ok   gate 07: dual-end tsdown build freshness (Node + Browser) & classic-script safety
+  ok   gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger, power-user overlay, SlotMap & style tokens
+  ok   gate 09: dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)
+  ok   gate 10: temporary files confined to runtime/tmp/
+  ok   gate 11: commit safety, tracked residue, repo root closed set & zero machine-local paths
+  ok   gate 12: published package self-containment, publication closure & bare Node ESM exports
+  ok   gate 13: docs & entrypoint relative links & backticked repo paths exist
+  ok   gate 14: docs/ never links back into _backlog/ (nor shipped package README into _backlog/, notes/, or outside package root)
+  ok   gate 15: _backlog/ active issues/research/bugs indexes, metadata & closure guards match disk
+  ok   gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & skills frontmatter / pure-English curated skills
+
+verify: 17 checks passed

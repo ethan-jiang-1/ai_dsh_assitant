@@ -123,6 +123,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
   const parsedShared = parseMemoryEntries(files['shared/MEMORY.md'])
   const showUserCard = editingKey === 'USER.md'
     || fileReady['USER.md'] === false
+    || fileReady['USER.md'] === undefined
     || q !== ''
     || parsedUser.length > 0
     || parsedShared.length === 0
@@ -299,6 +300,7 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
     const blocks = groupMemoryEntries(items)
     const isEditing = editingKey === key
     const cardReady = fileReady[key] === true
+    const cardLoading = fileReady[key] === undefined
     const cardFailed = fileReady[key] === false
     const uaPlatform = typeof navigator !== 'undefined'
       ? ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent)
@@ -351,43 +353,49 @@ export function MemoryRememberedView(props: RememberedViewProps): ReactElement {
             })}
           </div>,
         ], { key: 'edit' })
-          : cardFailed
-            ? keyed('err', emptyRow(
-              t('加载原文失败，为保护既有记忆已暂停编辑。', 'Failed to load file; editing disabled to prevent overwrite.'),
-              smBtn('outline', tRetry, onLoadAll),
-              `${testId}-error`,
+          : cardLoading
+            ? keyed('loading', emptyRow(
+              t('正在读取记忆…', 'Loading memory…'),
+              undefined,
+              `${testId}-loading`,
             ))
-            : items.length === 0
-              ? keyed('empty', muted(q !== '' ? t('无匹配条目。', 'No matching items.') : emptyHint))
-              : (
-                <div key="blocks" className={styles.memList}>
-                  {blocks.map((block) => {
-                    if (block.kind === 'group') {
+            : cardFailed
+              ? keyed('err', emptyRow(
+                t('加载原文失败，为保护既有记忆已暂停编辑。', 'Failed to load file; editing disabled to prevent overwrite.'),
+                smBtn('outline', tRetry, onLoadAll),
+                `${testId}-error`,
+              ))
+              : items.length === 0
+                ? keyed('empty', muted(q !== '' ? t('无匹配条目。', 'No matching items.') : emptyHint))
+                : (
+                  <div key="blocks" className={styles.memList}>
+                    {blocks.map((block) => {
+                      if (block.kind === 'group') {
+                        return (
+                          <details
+                            key={`grp:${block.topic}`}
+                            className={styles.memGroup}
+                            data-testid={`${testId}-group-${block.topic}`}
+                            open={q !== '' ? true : undefined}
+                          >
+                            <summary className={styles.memGroupSum}>
+                              <span>{block.topic}</span>
+                              {nTag('quiet', String(block.items.length))}
+                            </summary>
+                            <ul className={cls(styles.memList, styles.memGroupBody)}>
+                              {block.items.map(it => renderEntryRow(it, key, allEntries, testId, title, cardReady, true))}
+                            </ul>
+                          </details>
+                        )
+                      }
                       return (
-                        <details
-                          key={`grp:${block.topic}`}
-                          className={styles.memGroup}
-                          data-testid={`${testId}-group-${block.topic}`}
-                          open={q !== '' ? true : undefined}
-                        >
-                          <summary className={styles.memGroupSum}>
-                            <span>{block.topic}</span>
-                            {nTag('quiet', String(block.items.length))}
-                          </summary>
-                          <ul className={cls(styles.memList, styles.memGroupBody)}>
-                            {block.items.map(it => renderEntryRow(it, key, allEntries, testId, title, cardReady, true))}
-                          </ul>
-                        </details>
+                        <ul key={`flat:${String(block.item.lineIndex)}`} className={styles.memList}>
+                          {renderEntryRow(block.item, key, allEntries, testId, title, cardReady, false)}
+                        </ul>
                       )
-                    }
-                    return (
-                      <ul key={`flat:${String(block.item.lineIndex)}`} className={styles.memList}>
-                        {renderEntryRow(block.item, key, allEntries, testId, title, cardReady, false)}
-                      </ul>
-                    )
-                  })}
-                </div>
-              ),
+                    })}
+                  </div>
+                ),
       ]),
     )
   }
