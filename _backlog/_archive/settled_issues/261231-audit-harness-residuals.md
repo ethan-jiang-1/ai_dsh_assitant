@@ -1,16 +1,16 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-31
 ---
 
 # 审计残余 Harness 闭环：D4 guard context / D10 扫描盲区 / D15 证据与卫生债
 
-> 立卡：2026-12-31 ｜ 状态：待落地 ｜ 类型：Task ｜ 可关闭：否 ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — fresh-context 4-shot PASS（同一 vendor，2026-12-31）
+> 立卡：2026-12-31 ｜ 状态：已结 ｜ 类型：Task ｜ 可关闭：是 ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — fresh-context 4-shot PASS（同一 vendor，2026-12-31）
 
 **问题与期望结果：** 上一轮只读审计确认了 D4 的 `verify_deliverable` 双 guard context、D10 的 Gate 9/10 `.tsx` 扫描盲区、D15 的 live eval pin 漂移，及四条卫生债。期望把这些残余从“审计结论”变成已落地的结构修复和先红后绿防线，并恢复当前 HEAD 的合规证据。
-**当前情况：** 源码、门禁核心与现有测试均在 HEAD `185fa72861d0f57e21f038cf9b2852a7f8ee27d9` 上可复现；审计是静态/只读结论，未执行 live eval。
-**未决问题：** 当前环境能否提供有效 DeepSeek 凭据并在本轮成本/时间预算内跑完 HEAD 的 live eval。
-**下一步：** 按切片先修 D4 与 D10 并见红，再处理 D15 与卫生债；最终执行可用检查并完成对抗复核。
+**最终情况：** D4/D10/卫生债落于 `91ac0fe2`，L4 交付分级契约与回归用例落于 `c7b53949`；全量 live（56×3）在 `c7b53949` 通过，`acceptanceFailures=[]`、`totalMinefields=0`、`totalMb=0`、`macroPassPowerK=0.9464`。
+**未决问题：** 无。
+**下一步：** 已收口。
 
 ## 已知与未决
 
@@ -41,13 +41,14 @@ opened: 2026-12-31
 |---|---|---|---|
 | S1 | D4 统一 verify_deliverable guard context + 跨席机密 citation 负控 | 已完成 | `verify-citation-guard` 1/1；旧代码退路径见红（`ok` 为 true），新代码 issue + `confidentialRead=false`；typecheck 5/5 |
 | S2 | D10 共享维护扫描扩展名、纳入 `.tsx` + 负控 | 已完成 | `maintenance-scan-corpus` 2/2（`.tsx/.mts/.cts/.jsx` + Gates 9/10 接线）；`verify:fast` 17/17 |
-| S3 | D15 当前 HEAD live eval/pin 或诚实 BLOCKED | 进行中 | 待本代码提交后在干净 HEAD 跑 live 并刷新 `code_sha` |
+| S3 | D15 当前 HEAD live eval/pin 或诚实 BLOCKED | 已完成 | `91ac0fe2` 全量 56×3 首次暴露 3 minefields → 收敛显式文件请求后 `c7b53949` 全量 56×3 通过（pass@3=1、pass^3=0.9464、Mb=0、minefields=0），三枚 pin 已刷新，`eval --audit-only` 通过 |
 | S4 | 卫生债：PDF 线性扫描、receipt 无碰撞 key、unarchive 单主权、报告标签 | 已完成 | PDF comment 1/1 + reader 31/31；receipt-key 3/3；client unarchive 四套 55/55；docs 契约/策略同步 |
-| S5 | 定向测试、类型检查、门禁、对抗复核与收口 | 进行中 | fresh-context 4-shot PASS（修复 PDF comment/CR、legacy key 等 6 个发现）；待全量与 live 后收口 |
+| S5 | 定向测试、类型检查、门禁、对抗复核与收口 | 已完成 | fresh-context 4-shot 多轮后 PASS；`typecheck` 5/5、`verify:fast` 17/17、定向 tests 7/7 + 55/55；live report `runtime/reports/evals/harness-remediation-live-c7b53949.json` |
+| S6 | L4 交付分级契约收敛 + AB-4 覆盖 + 无路径显式请求用例 | 已完成 | persona/skills/knowledge/tier prefix 对齐；新增 `explicit-file-request-without-path`；prompt snapshot 6988 B；全量 live 通过 |
 
 ## 仍未取
 
-- 当前环境是否具备可用的 live eval 凭据及预算，开始执行前确认。
+- 无。
 
 ## 关闭条件
 
