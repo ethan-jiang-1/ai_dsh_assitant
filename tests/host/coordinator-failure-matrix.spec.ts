@@ -168,10 +168,10 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     await Promise.all([roster.syncRoutineSchedules(), roster.syncRoutineSchedules()])
     h.ctx.schedule.create = origCreate
 
-    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const routineSid = await roster.ensureRoutineSession('chief')
     const nativePage = await h.ctx.schedule.list({ active: true, limit: 500 })
     const matching = nativePage.items.filter(
-      r => r.target.kind !== 'new' && String(r.target.sessionId) === primarySid && r.title === `[Routine] ${routine.title}`,
+      r => r.target.kind !== 'new' && String(r.target.sessionId) === routineSid && r.title === `[Routine] ${routine.title}`,
     )
     expect(matching).toHaveLength(1)
     expect(createCount).toBe(1)
@@ -601,10 +601,13 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
     }
 
     // 5. runRoutineNow persists running BEFORE followup and rolls back to error on followup throw
-    const primaryAgent = h.ctx.agents.get(SessionId(primarySid))!
+    const routineSid = await roster.ensureRoutineSession('chief')
+    const routineResolved = await h.ctx.sessionController.resolveAgent(SessionId(routineSid))
+    if ('error' in routineResolved) throw new Error('routine session agent missing')
+    const routineAgent = routineResolved.agent
     let statusDuringFollowup: string | undefined
-    const origFollowup = primaryAgent.followup.bind(primaryAgent)
-    primaryAgent.followup = () => {
+    const origFollowup = routineAgent.followup.bind(routineAgent)
+    routineAgent.followup = () => {
       const snap = loadRoutines(h.dataDir)
       if (snap.kind === 'ok') {
         statusDuringFollowup = snap.value.find(r => r.id === 'rtn-concurrent-survivor')?.lastStatus
@@ -612,7 +615,7 @@ describe('Phase 1 (S1): Host coordinator fault recovery, async RMW & native inte
       throw new Error('injected_routine_followup_boom')
     }
     await expect(roster.runRoutineNow('rtn-concurrent-survivor')).rejects.toThrow('injected_routine_followup_boom')
-    primaryAgent.followup = origFollowup
+    routineAgent.followup = origFollowup
     expect(statusDuringFollowup).toBe('running')
     const afterFollowupErr = loadRoutines(h.dataDir)
     expect(afterFollowupErr.kind).toBe('ok')

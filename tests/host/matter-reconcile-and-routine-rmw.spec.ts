@@ -312,6 +312,14 @@ describe('routine projection is single-flight and merge-safe (BUG-160)', () => {
     } satisfies Pick<ScheduleService, 'list' | 'create' | 'edit'>
     const scheduleKey: string = 'schedule'
     ctx.provide(scheduleKey, scheduleStub)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      create: async () => ({ id: 'ws-routine-test' }),
+    })
+    ctx.provide('sessionController', {
+      create: async () => ({ sessionId: SessionId('session-routine-test') }),
+      rename: async () => ({}),
+    })
     const roster = new CabinetRosterService(ctx)
     await Promise.all([roster.syncRoutineSchedules(), roster.syncRoutineSchedules()])
 

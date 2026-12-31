@@ -23,6 +23,8 @@ export interface NativeBoardSessionSummary {
 
 export interface NativeBoardSessionList {
   readonly byId?: Readonly<Record<string, NativeBoardSessionSummary | undefined>>
+  /** Client session-list arrival phase; fallback fixtures omit it and are treated as ready. */
+  readonly phase?: 'pending' | 'ready'
 }
 
 export interface NativeBoardWorkspacesSnapshot {
@@ -58,11 +60,13 @@ export function useNativeBoardContext(props: {
   readonly sessionsById: Readonly<Record<string, NativeBoardSessionSummary | undefined>>
   readonly statusMap: ReadonlyMap<string, SessionStatus>
   readonly archivedSet: ReadonlySet<string>
+  readonly sessionListPhase: 'pending' | 'ready'
 } {
   const sessionsById = (props.useSessions ?? NOOP_USE_SESSIONS)(s => s.byId) ?? {}
   const statusMap = (props.useSessionStatus ?? NOOP_USE_SESSION_STATUS)(s => s)
   const archivedIds = (props.useWorkspaces ?? NOOP_USE_WORKSPACES)(s => s.archivedSessionIds) ?? []
-  return { sessionsById, statusMap, archivedSet: new Set(archivedIds) }
+  const sessionListPhase = (props.useSessions ?? NOOP_USE_SESSIONS)(s => s.phase) ?? 'ready'
+  return { sessionsById, statusMap, archivedSet: new Set(archivedIds), sessionListPhase }
 }
 
 export interface BoardFoldState {

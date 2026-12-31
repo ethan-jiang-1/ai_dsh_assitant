@@ -1325,19 +1325,21 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     ])
     await env.roster.runRoutineNow('rt-a')
     await env.roster.runRoutineNow('rt-b')
+    const routineSid = await env.roster.ensureRoutineSession(primarySeat.id)
+    const routineAgent = env.ctx.agents.get(SessionId(routineSid))!
     // Normal user turn finishes first -> must NOT close rt-a or rt-b
     emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { content: [{ type: 'text', text: '普通日常提问' }], source: { kind: 'user' } })
     emitWithSeq(env.ctx, primaryAgent.session, 'turn/end', { reason: { kind: 'completed' } })
     expect(env.roster.getRoutines().find(r => r.id === 'rt-a')?.lastStatus).toBe('running')
     expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('running')
     // Routine A turn runs & finishes -> settles ONLY rt-a
-    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { content: [{ type: 'text', text: '[Routine: 例程甲]\n执行甲' }], source: { kind: 'user' } })
-    emitWithSeq(env.ctx, primaryAgent.session, 'turn/end', { reason: { kind: 'completed' } })
+    emitWithSeq(env.ctx, routineAgent.session, 'user/message', { content: [{ type: 'text', text: '[Routine: 例程甲]\n执行甲' }], source: { kind: 'user' } })
+    emitWithSeq(env.ctx, routineAgent.session, 'turn/end', { reason: { kind: 'completed' } })
     expect(env.roster.getRoutines().find(r => r.id === 'rt-a')?.lastStatus).toBe('ok')
     expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('running')
     // Routine B turn runs & finishes -> settles rt-b
-    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { content: [{ type: 'text', text: '[Routine: 例程乙]\n执行乙' }], source: { kind: 'user' } })
-    emitWithSeq(env.ctx, primaryAgent.session, 'turn/end', { reason: { kind: 'completed' } })
+    emitWithSeq(env.ctx, routineAgent.session, 'user/message', { content: [{ type: 'text', text: '[Routine: 例程乙]\n执行乙' }], source: { kind: 'user' } })
+    emitWithSeq(env.ctx, routineAgent.session, 'turn/end', { reason: { kind: 'completed' } })
     expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('ok')
   }, 30_000)
 

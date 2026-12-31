@@ -32,6 +32,7 @@ import {
   type CabinetPackSource,
   type VerificationOutcomeEvent,
 } from './host-extension-registry.ts'
+import { loadRoutineSessions } from './routine-sessions.ts'
 import { cabinetLogger, getOptionalCtxService, installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
 import { KeyedSerialQueue } from './serial-queue.ts'
 import {
@@ -1496,6 +1497,11 @@ export class CabinetHostService extends Service {
       for (const retired of seat.retiredSessionIds ?? []) {
         if (!this.sessionSeatId.has(retired)) this.sessionSeatId.set(retired, seat.id)
       }
+    }
+    // Background「例行」sessions belong to their seat too (bound when the ledger is ensured).
+    const seatIds = new Set(this.manifest.seats.map(seat => seat.id))
+    for (const [seatId, routineSid] of Object.entries(loadRoutineSessions(this.dataDir))) {
+      if (seatIds.has(seatId) && !this.sessionSeatId.has(routineSid)) this.sessionSeatId.set(routineSid, seatId)
     }
     this.notifySessionBindingChange()
   }

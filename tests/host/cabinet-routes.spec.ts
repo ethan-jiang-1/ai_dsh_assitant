@@ -780,8 +780,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(toggledOn.status).toBe(200)
       expect((toggledOn.json.routine as { enabled: boolean; scheduleId?: string }).enabled).toBe(true)
       expect((toggledOn.json.routine as { scheduleId?: string }).scheduleId).toBeTruthy()
-      const livePrimarySid = h.host.getManifest().seats.find(s => s.id === primarySeat.id)!.currentSessionId!
-      expect((h.schedulesBySession.get(livePrimarySid) ?? []).some(s => s.title.startsWith('[Routine]'))).toBe(true)
+      const liveRoutineSid = await h.roster.ensureRoutineSession(primarySeat.id)
+      expect((h.schedulesBySession.get(liveRoutineSid) ?? []).some(s => s.title.startsWith('[Routine]'))).toBe(true)
       const toggledOff = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: schedRoutine.id, enabled: false })
       expect(toggledOff.status).toBe(200)
       expect((toggledOff.json.routine as { enabled: boolean; scheduleId?: string }).scheduleId).toBeUndefined()
@@ -1698,17 +1698,17 @@ describe('authenticated /api/cabinet.* host routes', () => {
 
       // BUG-380: toggle-disabled on seat deletes its native schedules without falling back to primary,
       // and re-enabling re-arms them.
-      const researchSidBefore = h.host.getSeatById('research')?.currentSessionId
+      const researchSidBefore = await h.roster.ensureRoutineSession('research')
       expect(researchSidBefore).toBeDefined()
-      expect(h.schedulesBySession.get(researchSidBefore!)?.some(s => s.title === '[Routine] 早间汇报')).toBe(true)
+      expect(h.schedulesBySession.get(researchSidBefore)?.some(s => s.title === '[Routine] 早间汇报')).toBe(true)
       const disRes = await h.call('/api/cabinet.seat', 'POST', { action: 'toggle-disabled', seatId: 'research' })
       expect(disRes.status).toBe(200)
-      expect(h.schedulesBySession.get(researchSidBefore!)?.some(s => s.title === '[Routine] 早间汇报')).toBe(false)
+      expect(h.schedulesBySession.get(researchSidBefore)?.some(s => s.title === '[Routine] 早间汇报')).toBe(false)
       const primarySid = h.host.getManifest().seats.find(s => s.primary)!.currentSessionId!
       expect(h.schedulesBySession.get(primarySid)?.some(s => s.title === '[Routine] 早间汇报') ?? false).toBe(false)
       const reEnableRes = await h.call('/api/cabinet.seat', 'POST', { action: 'toggle-disabled', seatId: 'research' })
       expect(reEnableRes.status).toBe(200)
-      expect(h.schedulesBySession.get(researchSidBefore!)?.some(s => s.title === '[Routine] 早间汇报')).toBe(true)
+      expect(h.schedulesBySession.get(researchSidBefore)?.some(s => s.title === '[Routine] 早间汇报')).toBe(true)
 
       // BUG-379: (b) when ctx.schedule.create throws, toggleRoutine rolls back enabled=false and returns non-200
       await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: 'rt-hhmm', enabled: false })

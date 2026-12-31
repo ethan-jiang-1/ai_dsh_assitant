@@ -25,6 +25,7 @@
   - `dispatches.json`：异步跨席委派队列（重启时未完在途单标 `interrupted`）；交付目录仅由该派单自身子会话的成功 `write`/`edit`/`present`/`verify_deliverable` 工具事件落定（不从回复散文正则抠）；下发有界全量记录，过滤早于事项创建日的历史误贴路径。
   - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`；仅交付文件存在且自述已定稿/已交付/已关档时落 `delivered`（显式草稿落 `pending_confirm`，仅存待决项或原生提问才进「等你拍板」；空闲 `turned` 不入「办理中」）。`pendingItems[]` 以标签稳定哈希保持唯一 `id`（重读活交付物时剔除已删/重复/已拍板/说明行）；`deliverableDirs[]` 仅收 desk 内真实归属本事的目录。记录创建时 `deskDir`、`specialistChildren` 与持久化的 `specialistChildSignatures`（DSH 0.3.0 原生冷恢复续聊的可信签名）；搬家后重开命中 `deskDir` 失配时透明迁到新 desk 的上活会话，旧 `sessionId` 记入 `previousSessionIds` 留痕（通用全文检索仍可命中其正文，但不作为当前事项 `sessionId`；F1=A）。
   - `shared/routines.json`：常规流程声明，另记 `sourceSessionId`、`sourceQuote` 与结构化 `lastTrigger`；`desk-inbox` 例程在 `inbox/` 为空时不唤醒专席。
+  - `shared/routine-sessions.json`：每席例行执行会话账本（seatId → sessionId）。例行（desk-inbox / manual / schedule）写入该会话，不占 `seat.currentSessionId` 的 1v1 根会话；该会话归档/失效或工作台搬家时旧例行会话归档，下一次例行执行重建并覆盖映射。
   - `skills/`：用户自定义扩展技能目录（升级永不覆盖）。
   - `advisors/<seatId>/`：含 `seat.yaml`、`SOUL.md`、`MEMORY.md`、`pending-drafts.md`（外源巩固隔离草稿）、`topics/`（以 `${seat.id}-topics` 命名并在 **SQLite Schema v5** 索引按 `(collection_id, root_path)` 与 `abs_path` 隔离）、`skills/`、`knowledge/`。
   - `audit/ifc-approvals.jsonl`：跨密级审批审计流水（`allowed-clean-query`、`asked`、`allowed-once`、`denied`、`frozen`）。

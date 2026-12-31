@@ -2865,3 +2865,59 @@ describe('local time formatting and citation scroll target (BUG-430/432)', () =>
     }
   })
 })
+
+// BUG-1123: the role row is rendered before the client Session list is ready.
+describe('role row waits for the client Session list', () => {
+  it('disables a seat row until its current session is in the loaded session list', async () => {
+    const opened: string[] = []
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+    await store.refresh()
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: (sid: string) => { opened.push(sid) } },
+    }
+    const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
+    const mountWithSessions = (
+      byId: Record<string, { readonly id: string; readonly blank?: boolean }>,
+      phase: 'pending' | 'ready' = 'ready',
+    ) => mount(
+      React.createElement(Board, {
+        wide: true,
+        useSessions: sel => sel({ byId, phase }),
+        useSessionStatus: sel => sel(new Map()),
+        useWorkspaces: sel => sel({ archivedSessionIds: [] }),
+        usePanelInfo: sel => sel({ activePanelId: null }),
+        useSectionScroller: () => ({ bindScrollerRef: () => {} }),
+      }),
+    )
+
+    const loading = mountWithSessions({}, 'pending')
+    try {
+      const btn = loading.el.querySelector('[data-testid="dsha-board-role-finance"]') as HTMLButtonElement
+      expect(btn.disabled).toBe(true)
+      await act(async () => { btn.click() })
+      expect(opened).toEqual([])
+      const matterBtn = loading.el.querySelector('[data-testid="dsha-board-item-mtr-wait"]') as HTMLButtonElement | null
+      expect(matterBtn).not.toBeNull()
+      await act(async () => { matterBtn?.click() })
+      expect(opened).toEqual([])
+    } finally {
+      loading.unmount()
+    }
+
+    const loaded = mountWithSessions({
+      'sess-chief': { id: 'sess-chief' },
+      'sess-fin': { id: 'sess-fin', blank: false },
+    })
+    try {
+      const btn = loaded.el.querySelector('[data-testid="dsha-board-role-finance"]') as HTMLButtonElement
+      expect(btn.disabled).toBe(false)
+      await act(async () => { btn.click(); await Promise.resolve() })
+      expect(opened).toEqual(['sess-fin'])
+    } finally {
+      loaded.unmount()
+    }
+  })
+})

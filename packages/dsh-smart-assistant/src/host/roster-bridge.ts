@@ -121,7 +121,7 @@ export class CabinetRosterService extends Service {
     this.routines = new RoutineCoordinator({
       ctx,
       log: this.log,
-      ensureSeatSession: seatId => this.ensureSeatSession(seatId),
+      ensureRoutineSession: seatId => this.seats.ensureRoutineSession(seatId),
     })
 
     this.seats = new SeatLifecycleCoordinator({
@@ -652,6 +652,15 @@ export class CabinetRosterService extends Service {
    */
   ensureSeatSession(seatId: string): Promise<string> {
     return this.seats.ensureSeatSession(seatId)
+  }
+
+  /**
+   * Lazy-materialize (or reuse existing unarchived) dedicated「例行」session for an enabled seat.
+   * @param seatId - Seat identifier.
+   * @returns The routine session ID (never the seat's 1v1 root session).
+   */
+  ensureRoutineSession(seatId: string): Promise<string> {
+    return this.seats.ensureRoutineSession(seatId)
   }
 
   /**

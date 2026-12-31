@@ -56,6 +56,7 @@ import {
   retargetScheduleToSession,
 } from './schedule-helpers.ts'
 import type { CabinetHostService } from './service.ts'
+import { loadRoutineSessions, saveRoutineSessions } from './routine-sessions.ts'
 
 function throwSeatKernelFailure(failure: SeatKernelFailure): never {
   throw new CabinetDomainError(failure.code, failure.status, failure.message, failure.errorCode)
@@ -195,6 +196,7 @@ export class SeatLifecycleCoordinator {
   private readonly rotatingSeats = new Set<string>()
   private readonly rotationReservations = new Set<string>()
   private readonly ensuringSeats = new Map<string, Promise<string>>()
+  private readonly ensuringRoutineSessions = new Map<string, Promise<string>>()
   private readonly manifestLockContext = new AsyncLocalStorage<boolean>()
   private reconcileInFlight: Promise<void> | undefined
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
@@ -221,6 +223,7 @@ export class SeatLifecycleCoordinator {
     this.rotatingSeats.clear()
     this.rotationReservations.clear()
     this.ensuringSeats.clear()
+    this.ensuringRoutineSessions.clear()
   }
 
   /** Best-effort manifest reload after CAS conflict; failure must not skip rollback/cleanup. */
@@ -259,6 +262,11 @@ export class SeatLifecycleCoordinator {
     if (seat?.currentSessionId !== undefined) {
       const agentBusy = this.isAgentBusy(seat.currentSessionId)
       if (agentBusy.busy) return agentBusy
+    }
+    const routineSid = loadRoutineSessions(this.ctx.cabinetHost.dataDir)[seatId]
+    if (routineSid !== undefined && routineSid !== seat?.currentSessionId) {
+      const routineBusy = this.isAgentBusy(routineSid)
+      if (routineBusy.busy) return routineBusy
     }
     // Lazy seats have no root session: their in-flight work lives in bound dispatch child
     // sessions. Count queued/running/waiting dispatches as seat busy too (B1-P0-3).
@@ -703,6 +711,58 @@ export class SeatLifecycleCoordinator {
     return run
   }
 
+  /**
+   * Lazy-create (or return existing unarchived) dedicated「例行」session for a seat (single-flight).
+   * Routine runs use this session instead of the seat's 1v1 conversation, so a background run
+   * can never turn a never-chatted seat's blank onboarding into an active conversation.
+   */
+  async ensureRoutineSession(seatId: string): Promise<string> {
+    const existingFlight = this.ensuringRoutineSessions.get(seatId)
+    if (existingFlight !== undefined) return existingFlight
+    const run = this.runEnsureRoutineSession(seatId).finally(() => {
+      if (this.ensuringRoutineSessions.get(seatId) === run) this.ensuringRoutineSessions.delete(seatId)
+    })
+    this.ensuringRoutineSessions.set(seatId, run)
+    this.ctx.cabinetHost.trackDiskWrite(run.then(() => undefined, () => undefined))
+    return run
+  }
+
+  private async runEnsureRoutineSession(seatId: string): Promise<string> {
+    const host = this.ctx.cabinetHost
+    if (this.isRelocating()) {
+      throw new Error('工作台搬家正在进行中，请等待本次搬家完成后再执行例行事务。')
+    }
+    const seat = host.getSeatById(seatId)
+    if (seat === undefined || seat.disabled === true) {
+      throw new Error(`Unknown or disabled seat "${seatId}".`)
+    }
+    const saved = loadRoutineSessions(host.dataDir)[seatId]
+    if (saved !== undefined) {
+      const archived = this.ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(saved))
+      if (!archived) {
+        host.bindSeatSession(seatId, saved, host.deskDir)
+        return saved
+      }
+    }
+    ensureWorkspaceDirectory(host.deskDir)
+    ensureDeskBoundaryMarker(host.deskDir)
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
+    const preSid = SessionId(`session-${randomUUID()}`)
+    const created = await this.ctx.sessionController.create({
+      workspaceId: ws.id,
+      agentPreset: seat.preset,
+      sessionId: preSid,
+    })
+    await this.ctx.sessionController.rename({
+      sessionId: created.sessionId,
+      title: `例行 · ${seat.displayName}`,
+    })
+    saveRoutineSessions(host.dataDir, { ...loadRoutineSessions(host.dataDir), [seatId]: String(created.sessionId) })
+    host.bindSeatSession(seatId, String(created.sessionId), host.deskDir)
+    this.log.info(`routine session ready seat=${seatId} session=${String(created.sessionId)}`)
+    return String(created.sessionId)
+  }
+
   private async runEnsureSeatSession(seatId: string): Promise<string> {
     const host = this.ctx.cabinetHost
     if (this.isRelocating()) {
@@ -1037,11 +1097,15 @@ export class SeatLifecycleCoordinator {
     if (this.ensuringSeats.size > 0) {
       throw new Error('有席位正在唤醒中，请等待该席位就绪后再搬家。')
     }
+    if (this.ensuringRoutineSessions.size > 0) {
+      throw new Error('有例行会话正在准备中，请等待完成后再搬家。')
+    }
     const host = this.ctx.cabinetHost
     const run = host.writeQueue
       .run('manifest:all', () => {
         if (this.rotatingSeats.size > 0) throw new Error('有席位正在开启新篇章，请等待轮转完成后再搬家。')
         if (this.ensuringSeats.size > 0) throw new Error('有席位正在唤醒中，请等待该席位就绪后再搬家。')
+        if (this.ensuringRoutineSessions.size > 0) throw new Error('有例行会话正在准备中，请等待完成后再搬家。')
         this.relocateInFlight = run
         return host.writeQueue.run('matters:all', () => this.runRelocateDeskDir(newDeskDir))
       })
@@ -1054,6 +1118,31 @@ export class SeatLifecycleCoordinator {
       this.log.warn(`syncRoutineSchedules failed after relocateDeskDir: ${err instanceof Error ? err.message : String(err)}`)
     })
     return outcomes
+  }
+
+  /**
+   * A relocated desk invalidates the old「例行」sessions (their cwd is the previous desk). Archive
+   * them and drop the ledger so the next routine run creates fresh sessions under the new desk.
+   */
+  private async retireRoutineSessionsForRelocation(): Promise<void> {
+    const host = this.ctx.cabinetHost
+    const ledger = loadRoutineSessions(host.dataDir)
+    const ids = Object.values(ledger)
+    if (ids.length === 0) return
+    for (const sid of ids) {
+      try {
+        await this.ctx.workspaceRegistry.archiveSession(SessionId(sid), { stopActivity: true })
+      } catch (err) {
+        this.log.warn(`failed to archive routine session ${sid} during relocation: ${formatErr(err)}`)
+      }
+    }
+    // Re-read before saving: a concurrent ensure may have saved a fresh mapping during the awaits.
+    const fresh = loadRoutineSessions(host.dataDir)
+    const next: Record<string, string> = {}
+    for (const [seatId, routineSid] of Object.entries(fresh)) {
+      if (ledger[seatId] !== routineSid) next[seatId] = routineSid
+    }
+    saveRoutineSessions(host.dataDir, next)
   }
 
   private async runRelocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
@@ -1130,6 +1219,7 @@ export class SeatLifecycleCoordinator {
       },
     )
 
+    await this.retireRoutineSessionsForRelocation()
     const keepWsId = targetWorkspaceId ?? String((await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')).id)
     await this.pruneStaleCabinetWorkspaces(keepWsId)
     this.rebindInboxWatcher(host.deskDir)

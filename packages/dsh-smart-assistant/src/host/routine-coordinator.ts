@@ -17,6 +17,7 @@ import { asRelativePath, openExistingBoundaryOrAbsent, readValueOrAbsent, readVa
 import { findRoutineByQuery, loadRoutines, parseRoutineSpec, resolvePrimarySeat, routineScheduleMatchesSpec, saveRoutines, toRoutineSchedulePayload } from '../core/roster/index.ts'
 import type { RoutineSpec, RoutineTriggerKind } from '../core/types.ts'
 import { inspectValidInboxFile } from './inbox-watcher.ts'
+import { loadRoutineSessions } from './routine-sessions.ts'
 import type { SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, nowIso, type RunRoutineResult } from './roster-shared.ts'
 import {
@@ -49,7 +50,7 @@ function normalizeRoutineSchedule(routine: RoutineSpec): RoutineSpec {
 export interface RoutineCoordinatorDeps {
   readonly ctx: Context
   readonly log: SubsystemLogger
-  readonly ensureSeatSession: (seatId: string) => Promise<string>
+  readonly ensureRoutineSession: (seatId: string) => Promise<string>
 }
 
 /**
@@ -98,7 +99,7 @@ function parseScheduleReminder(text: string): { readonly scheduleIds: readonly s
 export class RoutineCoordinator {
   private readonly ctx: Context
   private readonly log: SubsystemLogger
-  private readonly ensureSeatSession: (seatId: string) => Promise<string>
+  private readonly ensureRoutineSession: (seatId: string) => Promise<string>
 
   private queuedRoutineSync: Promise<ReadonlyMap<string, string>> | undefined
   private readonly startingRoutineIds = new Set<string>()
@@ -114,7 +115,7 @@ export class RoutineCoordinator {
   constructor(deps: RoutineCoordinatorDeps) {
     this.ctx = deps.ctx
     this.log = deps.log
-    this.ensureSeatSession = deps.ensureSeatSession
+    this.ensureRoutineSession = deps.ensureRoutineSession
   }
 
   dispose(): void {
@@ -339,6 +340,8 @@ export class RoutineCoordinator {
     for (const s of manifest.seats) {
       if (s.currentSessionId !== undefined) seatSessions.add(s.currentSessionId)
     }
+    // Routine deliveries live in their own per-seat「例行」session (never the 1v1 root).
+    for (const sid of Object.values(loadRoutineSessions(host.dataDir))) seatSessions.add(sid)
     // BUG-247 + BUG-445: scan all non-ended (`active` + `paused`) schedules so paused routines are
     // reactivated in place or cleaned up cleanly instead of duplicating / leaving paused orphans.
     const existingBySession = new Map<string, ScheduleCatalogEntry[]>()
@@ -412,11 +415,11 @@ export class RoutineCoordinator {
         syncErrors.set(r.id, `Unknown seat "${r.seatId}".`)
         this.log.warn(`routine ${r.id} targets unknown seat ${r.seatId}; its schedule will not run`)
       }
-      let targetSid = targetSeat?.currentSessionId
+      let targetSid: string | undefined
       let seatEnsureFailed = false
-      if (r.enabled && targetSeat !== undefined && targetSid === undefined) {
+      if (r.enabled && targetSeat !== undefined) {
         try {
-          targetSid = await this.ensureSeatSession(targetSeat.id)
+          targetSid = await this.ensureRoutineSession(targetSeat.id)
           if (!existingBySession.has(targetSid)) {
             existingBySession.set(
               targetSid,
@@ -427,7 +430,7 @@ export class RoutineCoordinator {
           // Never silently redirect a specialist routine onto the primary seat on session-init failure (S1).
           seatEnsureFailed = true
           const msg = err instanceof Error ? err.message : String(err)
-          syncErrors.set(r.id, `Failed to initialize seat "${targetSeat.id}": ${msg}`)
+          syncErrors.set(r.id, `Failed to initialize routine session for seat "${targetSeat.id}": ${msg}`)
           this.log.warn(`routine seat session ensure failed id=${r.id} seat=${targetSeat.id}: ${msg}`)
         }
       }
@@ -1019,7 +1022,7 @@ export class RoutineCoordinator {
         }
       }
 
-      const targetSid = await this.ensureSeatSession(targetSeat.id)
+      const targetSid = await this.ensureRoutineSession(targetSeat.id)
       const resolved = await this.ctx.sessionController.resolveAgent(SessionId(targetSid))
       if ('error' in resolved) {
         throw new Error(`Could not resolve target seat session (${targetSeat.id}): ${String((resolved.error as { message?: string }).message ?? resolved.error)}`)

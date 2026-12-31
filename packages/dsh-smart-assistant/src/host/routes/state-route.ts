@@ -21,6 +21,7 @@ import { cabinetLogger } from '../observability.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { listAllSchedules, scheduleTargetSessionId } from '../schedule-helpers.ts'
 import type { CabinetHostService } from '../service.ts'
+import { loadRoutineSessions } from '../routine-sessions.ts'
 import { listDeliverableBundles } from './deliverable-routes.ts'
 import {
   errorMessage,
@@ -88,6 +89,8 @@ export async function handleGetState(
       .flatMap(s => [s.currentSessionId, ...(s.retiredSessionIds ?? [])])
       .filter((id): id is string => id !== undefined && id !== ''),
   )
+  // Dedicated「例行」sessions are background execution records, not primary topics.
+  for (const sid of Object.values(loadRoutineSessions(host.dataDir))) boundSessionIds.add(sid)
   const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
   const blankBySid = new Map<string, boolean>()
   const seenBySc = new Set<string>()

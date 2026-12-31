@@ -3,7 +3,7 @@
  * schedule-trigger attribution, turn/end verdicts, corrupt ledger safety, timeZone matching,
  * stale-running recovery and ghost-seat containment. One `it()` per bug.
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -182,8 +182,6 @@ describe('Round-4 R8: routine coordinator', () => {
     const h = await createRealCabinetHarness({ reconcileRoster: true })
     harnesses.push(h)
     const primary = h.host.getManifest().seats.find(s => s.primary === true)!
-    const primarySid = primary.currentSessionId!
-    const agent = h.ctx.agents.get(SessionId(primarySid))!
     saveRoutines(h.dataDir, [{
       id: 'rtn-end-reason', title: '结束原因例程', prompt: '执行', trigger: 'manual',
       triggerLabel: '手动', seatId: primary.id, enabled: true,
@@ -191,6 +189,8 @@ describe('Round-4 R8: routine coordinator', () => {
 
     const runAndEnd = async (reason: string | undefined): Promise<{ status?: string | undefined; summary?: string | undefined }> => {
       await h.roster!.runRoutineNow('rtn-end-reason')
+      const routineSid = await h.roster!.ensureRoutineSession(primary.id)
+      const agent = h.ctx.agents.get(SessionId(routineSid))!
       emitWithSeq(h.ctx, agent.session, 'user/message', {
         content: [{ type: 'text', text: '[Routine: 结束原因例程]\n执行' }],
         source: { kind: 'user' },
@@ -214,6 +214,54 @@ describe('Round-4 R8: routine coordinator', () => {
 
     const missing = await runAndEnd(undefined)
     expect(missing.status).toBe('ok')
+  }, 60_000)
+
+  it('routine runs use a dedicated routine session and leave the seat 1v1 blank', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const primary = h.host.getManifest().seats.find(s => s.primary === true)!
+    const seatSid = primary.currentSessionId!
+    saveRoutines(h.dataDir, [{
+      id: 'rtn-isolated-1v1', title: '隔离例程', prompt: '执行隔离验证', trigger: 'manual',
+      triggerLabel: '手动', seatId: primary.id, enabled: true,
+    }])
+
+    const ran = await h.roster!.runRoutineNow('rtn-isolated-1v1')
+    expect(h.roster!.isSeatBusy(primary.id).busy).toBe(true)
+    expect(ran.sessionId).toBeTruthy()
+    expect(ran.sessionId).not.toBe(seatSid)
+    expect(ran.sessionId).toBe(await h.roster!.ensureRoutineSession(primary.id))
+    expect(await h.roster!.ensureRoutineSession(primary.id)).toBe(ran.sessionId)
+
+    const listed = await h.ctx.sessionController.list({}, new AbortController().signal)
+    const seatItem = listed.items.find(item => String(item.sessionId) === seatSid)
+    expect(seatItem?.blank).toBe(true)
+    const routineItem = listed.items.find(item => String(item.sessionId) === ran.sessionId)
+    expect(routineItem?.blank).toBe(false)
+
+    // A new sync still leaves the seat's 1v1 untouched and reuses the routine session.
+    await h.roster!.syncRoutineSchedules()
+    expect(h.host.getSeatById(primary.id)?.currentSessionId).toBe(seatSid)
+    expect(await h.roster!.ensureRoutineSession(primary.id)).toBe(ran.sessionId)
+  }, 30_000)
+
+  it('routine sessions bind to their seat identity and desk relocation retires them', async () => {
+    const h = await createRealCabinetHarness({ reconcileRoster: true })
+    harnesses.push(h)
+    const research = h.host.getManifest().seats.find(s => s.id === 'research')!
+    const oldSid = await h.roster!.ensureRoutineSession(research.id)
+    const resolved = await h.ctx.sessionController.resolveAgent(SessionId(oldSid))
+    if ('error' in resolved) throw new Error('routine session agent missing')
+    expect(h.host.classifySessionRole(resolved.agent)).toBe('bound-seat')
+    expect(h.host.resolveEffectiveSeat(resolved.agent).id).toBe(research.id)
+
+    const newDesk = join(h.tempRoot, 'desk-routine-relocated')
+    mkdirSync(newDesk, { recursive: true })
+    await h.roster!.relocateDeskDir(newDesk)
+    const newSid = await h.roster!.ensureRoutineSession(research.id)
+    expect(newSid).not.toBe(oldSid)
+    expect(h.ctx.workspaceRegistry.archivedSessionIds.map(String)).toContain(oldSid)
+    expect(h.host.getSeatById(research.id)?.currentSessionId).not.toBe(oldSid)
   }, 60_000)
 
   it('corrupt routines.json never prunes native routine schedules', async () => {
@@ -345,7 +393,9 @@ describe('Round-4 R8: routine coordinator', () => {
     const defaultRows = (await h.ctx.schedule.list({ limit: 500 })).items
       .filter(row => row.title === '[Routine] 无席位例程')
     expect(defaultRows).toHaveLength(1)
-    expect((defaultRows[0]?.target as { sessionId?: string } | undefined)?.sessionId).toBe(primary.currentSessionId)
+    const routineSid = await h.roster!.ensureRoutineSession(primary.id)
+    expect((defaultRows[0]?.target as { sessionId?: string } | undefined)?.sessionId).toBe(routineSid)
+    expect(routineSid).not.toBe(primary.currentSessionId)
   }, 30_000)
 
   it('syncRoutineSchedules creates replacement before deleting old schedule and never double-deletes', async () => {

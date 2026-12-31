@@ -256,7 +256,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       return () => { window.removeEventListener('dsha:board-search', onSearch) }
     }, [wide, expandSidebar])
 
-    const { sessionsById, statusMap, archivedSet } = useNativeBoardContext(props)
+    const { sessionsById, statusMap, archivedSet, sessionListPhase } = useNativeBoardContext(props)
     const scroller = (props.useSectionScroller ?? NOOP_USE_SECTION_SCROLLER)()
     const activePanelId = props.usePanelInfo ? props.usePanelInfo(s => s.activePanelId)
       : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
@@ -339,6 +339,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       readonly restoredMsg: string
       readonly missingMsg: string
     }): void => {
+      // BUG-1123: the session list may still be arriving; opening now would retain an unknown id.
+      if (sessionListPhase === 'pending') return
       if (Object.keys(sessionsById).length > 0 && sessionsById[opts.sid] == null) {
         toastWarn(opts.missingMsg)
         return
@@ -367,6 +369,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     }
 
     const openMatter = (entry: BoardMatterEntry): void => {
+      if (sessionListPhase === 'pending') return
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
       if (entry.bucket !== 'archived') {
         if (Object.keys(sessionsById).length > 0 && sessionsById[entry.matter.sessionId] == null) {
@@ -752,7 +755,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                           data-dsha-board-item="1"
                           data-testid={`dsha-board-topic-${t.sid}`}
                           title={t.title}
-                          onClick={() => { navReq.invalidate(); openSessionAndClose(ctx, t.sid) }}
+                          onClick={() => { if (sessionListPhase === 'pending') return; navReq.invalidate(); openSessionAndClose(ctx, t.sid) }}
                         >
                           <span className={styles.topicGlyph}><ChatGlyph size={13} /></span>
                           <span className={styles.topicTitle}>{t.title}</span>
@@ -802,6 +805,11 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                       && mainSid === r.seat.currentSessionId
                     const isCrossMatch = hoveredParticipants.some(p => p.seat.id === r.seat.id)
                     const directSid = r.seat.currentSessionId
+                    // BUG-1123: the board renders from cabinet.state before the client Session list is
+                    // ready. Opening a seat then reaches `sessions.retain` with an id it has never seen
+                    // and shows a false「原会话已归档或不存在」toast. A seat whose summary has not
+                    // arrived while the list is still empty is not clickable yet.
+                    const sessionSummaryReady = directSid == null || sessionsById[directSid] != null
                     return (
                       <div
                         key={r.seat.id}
@@ -820,8 +828,12 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                           className={cls(styles.roleMainBtn, r.status === 'waiting' && styles.waiting, r.status === 'running' && styles.running)}
                           data-dsha-board-role="1"
                           data-testid={`dsha-board-role-${r.seat.id}`}
-                          disabled={flight.isPending(`role:${r.seat.id}`)}
-                          title={`${r.seat.displayName} · ${r.subText}`}
+                          disabled={flight.isPending(`role:${r.seat.id}`) || sessionListPhase === 'pending' || !sessionSummaryReady}
+                          title={sessionSummaryReady
+                            ? `${r.seat.displayName} · ${r.subText}`
+                            : sessionListPhase === 'pending'
+                              ? tr('正在加载会话…', 'Loading session…')
+                              : tr('该席位的当前会话不可用。', 'This seat’s current session is unavailable.')}
                           onClick={() => { openRoleDirect(r.seat) }}
                         >
                           <span
@@ -855,6 +867,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                             }))}
                             onSelect={(matterId) => {
                               setRoleMenuId(null)
+                              if (sessionListPhase === 'pending') return
                               const eng = r.activeEngagements.find(x => x.matter.matterId === matterId)
                               if (eng != null) {
                                 navReq.invalidate()

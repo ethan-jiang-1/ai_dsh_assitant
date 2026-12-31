@@ -280,19 +280,22 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }])
 
     await harness.roster!.syncRoutineSchedules()
+    const routineSid = await harness.roster!.ensureRoutineSession(chiefSeat.id)
+    const routineAgent = harness.ctx.agents.get(SessionId(routineSid))!
     const scheduledPage = await harness.ctx.schedule.list({ active: true, limit: 500 })
     const scheduled = scheduledPage.items.filter(
-      r => r.target.kind !== 'new' && String(r.target.sessionId) === String(chiefAgent.id),
+      r => r.target.kind !== 'new' && String(r.target.sessionId) === routineSid,
     )
     expect(scheduled.length).toBeGreaterThanOrEqual(1)
+    expect(routineSid).not.toBe(chiefSeat.currentSessionId)
 
     const replay = harness.installReplay({
       entries: [{ kind: 'chunks', chunks: textStreamChunks('今日晨报：暂无紧急风险事项。') }],
     })
     const exec = await harness.ctx.commands.execute(chiefAgent, '/routine rt-daily-brief', [], new AbortController().signal)
     expect(exec?.result.kind).toBe('success')
-    await waitForSubagentSettlement(() => finalAssistantText(chiefAgent.session).includes('今日晨报'))
-    await chiefAgent.whenIdle()
+    await waitForSubagentSettlement(() => finalAssistantText(routineAgent.session).includes('今日晨报'))
+    await routineAgent.whenIdle()
     replay.assertConsumed()
     replay.dispose()
   })
