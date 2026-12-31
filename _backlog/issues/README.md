@@ -6,6 +6,7 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
+| [261231-audit-harness-residuals.md](261231-audit-harness-residuals.md) | Task | 待落地 | 修复审计 D4 guard context / D10 扫描盲区 / D15 pin，并清卫生债与补 Harness 负控 |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 

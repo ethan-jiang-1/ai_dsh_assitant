@@ -9,6 +9,7 @@
     "rootDir": ".",
     "allowJs": true,
     "checkJs": true,
+    "jsx": "react-jsx",
     "paths": {
       "cabinet-core": ["./packages/dsh-smart-assistant/src/core/index.ts"],
       "cabinet-core/types": ["./packages/dsh-smart-assistant/src/core/types.ts"],
@@ -29,9 +30,21 @@
   },
   "include": [
     "checks/**/*.ts",
+    "checks/**/*.tsx",
+    "checks/**/*.mts",
+    "checks/**/*.cts",
+    "checks/**/*.jsx",
     "tools/**/*.ts",
+    "tools/**/*.tsx",
+    "tools/**/*.mts",
+    "tools/**/*.cts",
+    "tools/**/*.jsx",
     "probes/cdp/**/*.ts",
+    "probes/cdp/**/*.tsx",
+    "probes/cdp/**/*.jsx",
     "probes/diagnose/**/*.ts",
+    "probes/diagnose/**/*.tsx",
+    "probes/diagnose/**/*.jsx",
     "packages/dsh-smart-assistant/bootstrap.mjs"
   ]
 }

@@ -348,7 +348,7 @@ describe('Wave 4 T12 · useBusyLock thunk & stable MatterCard keys', () => {
 })
 
 describe('Wave 4 T12 · host-owned archive batch + undo navigation', () => {
-  function archiveStore() {
+  function archiveStore(failReopenFor?: string) {
     let matters = [
       matter('m1', 'sess-1', { status: 'delivered', title: 'One' }),
       matter('m2', 'sess-2', { status: 'delivered', title: 'Two' }),
@@ -363,6 +363,9 @@ describe('Wave 4 T12 · host-owned archive batch + undo navigation', () => {
           return jsonRes({ ok: true, matter: matters.find(m => m.matterId === body.matterId), matters })
         }
         if (body.action === 'reopen' && body.matterId != null) {
+          if (body.matterId === failReopenFor) {
+            return jsonRes({ ok: false, error: 'reopen boom' }, 500)
+          }
           reopened.push(body.matterId)
           matters = matters.map(m => (m.matterId === body.matterId ? { ...m, status: 'delivered' } : m))
           return jsonRes({ ok: true, matter: matters.find(m => m.matterId === body.matterId), matters })
@@ -435,16 +438,13 @@ describe('Wave 4 T12 · host-owned archive batch + undo navigation', () => {
     const unbindEn = bindLocaleSource({ getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {}, register: () => () => {} })
     const unmountToast = mountToastOverlay()
     try {
-      const { store, reopened } = archiveStore()
+      const { store, reopened } = archiveStore('m1')
       await store.refresh()
       const opened: string[] = []
       const ctx = baseCtx({
         sessions: { list: { getSnapshot: () => ({ byId: { 's-1': { retainedBy: { mainView: 1 } } } }) } },
         uiWorkspace: {
           openSession: (sid) => { opened.push(sid) },
-          unarchiveSession: async (sid) => {
-            if (sid === 'sess-1') throw new Error('unarchive boom')
-          },
         },
       })
       const batch = [

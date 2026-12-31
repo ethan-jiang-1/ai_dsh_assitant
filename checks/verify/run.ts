@@ -94,8 +94,11 @@ import {
 } from '../gates/architecture-boundary.ts'
 import { ratchetBaselineGrowthProblems } from '../gates/ratchet-growth.ts'
 import {
+  MAINTENANCE_CODE_EXTENSIONS,
+  MAINTENANCE_SOURCE_EXTENSIONS,
   collectVendorExperimentalPackages,
-  MAINTENANCE_SCAN_ROOTS,
+  maintenanceCodeFiles,
+  maintenanceSourceFiles,
   nonEmptyCorpusProblems,
   read,
   resolveBundlePatchFiles,
@@ -215,11 +218,7 @@ check('gate 01: src/core zero @deepseek-ai/* imports, zero hardcoded showcase se
   // Tests are consumers of the core's public interface too: reach it only through the barrels.
   const testSources = readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx']))
   // CLI scripts, gate cores, and probes follow the same core boundary contract as runtime src/.
-  const infraSources = readFileObjs([
-    ...walk(join(repoRoot, 'tools'), ['.ts']),
-    ...walk(join(repoRoot, 'checks'), ['.ts']),
-    ...walk(join(repoRoot, 'probes'), ['.ts']),
-  ])
+  const infraSources = readFileObjs(maintenanceCodeFiles(repoRoot))
   return [
     ...nonEmptyCorpusProblems('gate 01 coreSources', coreSources),
     ...nonEmptyCorpusProblems('gate 01 sharedSources', sharedSources),
@@ -333,7 +332,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     }),
     ...protocolConstantSyncProblems({
       sourcesTsText: read(join(coreDir, 'roster', 'sources.ts')),
-      probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.ts'])),
+      probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), MAINTENANCE_CODE_EXTENSIONS)),
     }),
     ...clientAntiPatternProblems({ clientSources }),
     ...privateMockRegressionProblems({ testSources }),
@@ -507,13 +506,12 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
 // ── Group C: Safety & Isolation (Gates 9–12) ────────────────────────────────────────────────
 
 check('gate 09: dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)', () =>
-  dshHomeInheritanceProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root =>
-    walk(join(repoRoot, root), ['.mjs', '.ts', '.sh', '.py', '.cjs', '.js'])))))
+  dshHomeInheritanceProblems(readFileObjs(maintenanceSourceFiles(repoRoot))))
 
 check('gate 10: temporary files confined to runtime/tmp/', () =>
   // Hard rule 9 fixes "scripts, fixtures and scratch output", not one extension: a shell or TS
   // helper writing to /tmp escaped the gate entirely while it only walked `.mjs` (BUG-121).
-  scratchPathProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), ['.mjs', '.ts', '.sh', '.py', '.cjs', '.js'])))))
+  scratchPathProblems(readFileObjs(maintenanceSourceFiles(repoRoot))))
 
 check('gate 11: commit safety, tracked residue, repo root closed set & zero machine-local paths', () => {
   const isIgnored = (path: string): boolean => spawnSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repoRoot }).status === 0
@@ -750,9 +748,9 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
     join(packageDir, 'tsdown.config.ts'),
     join(packageDir, 'tsdown.node.config.ts'),
     ...walk(join(repoRoot, '.github', 'workflows'), ['.yml', '.yaml']),
-    ...walk(join(repoRoot, 'checks'), ['.mjs', '.ts', '.yml', '.yaml']),
-    ...walk(join(repoRoot, 'tools'), ['.mjs', '.ts', '.sh', '.yml']),
-    ...walk(join(repoRoot, 'probes'), ['.mjs', '.ts']),
+    ...walk(join(repoRoot, 'checks'), [...MAINTENANCE_SOURCE_EXTENSIONS, '.yml', '.yaml']),
+    ...walk(join(repoRoot, 'tools'), [...MAINTENANCE_SOURCE_EXTENSIONS, '.yml']),
+    ...walk(join(repoRoot, 'probes'), MAINTENANCE_SOURCE_EXTENSIONS),
   ])
   return [
     ...noteTreeProblems({ notesRoot: join(repoRoot, 'notes') }),

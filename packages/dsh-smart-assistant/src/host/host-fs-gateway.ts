@@ -361,9 +361,17 @@ function isHostVerificationSourceFingerprint(value: unknown): value is HostVerif
     && (r.workspaceRoot === undefined || (typeof r.workspaceRoot === 'string' && r.workspaceRoot.trim() !== ''))
 }
 
+function hostReceiptTupleKey(relDir: string, fileName: string): string {
+  return `\u0000receipt-v2:${JSON.stringify([relDir, fileName])}`
+}
+
 /** Receipt ledger key: one entry per verified file so sibling files never overwrite each other. */
 function hostReceiptKey(relDir: string, fileName: string): string {
-  return `${relDir}::${fileName}`
+  // Keep the familiar `dir::file` key when it is unambiguous. A colon in either component makes
+  // that spelling ambiguous with a different (dir, file) pair; those rows use a NUL-prefixed
+  // tuple key. Filesystem paths cannot contain NUL, so it cannot collide with a legacy path key.
+  if (!relDir.includes(':') && !fileName.includes(':')) return `${relDir}::${fileName}`
+  return hostReceiptTupleKey(relDir, fileName)
 }
 
 interface CollectedReceipt {
@@ -673,8 +681,8 @@ export function readHostVerificationReceiptMeta(
 
 /**
  * Persist a host-owned verification receipt in `<cabinetHome>/shared/verification-receipts.json`
- * (outside `<deskDir>`, unreachable by seat writes). Keyed by `<relDir>::<fileName>` so sibling
- * files in one bundle never overwrite each other (legacy `relDir` keyed rows still read).
+ * (outside `<deskDir>`, unreachable by seat writes). Keyed by escaped `<relDir>::<fileName>` so
+ * sibling files in one bundle never overwrite each other (legacy `relDir` keyed rows still read).
  * Any subsequent edit to the deliverable text or a referenced source changes the recorded hash
  * and automatically invalidates the receipt.
  */
@@ -730,13 +738,25 @@ export function recordHostVerificationReceipt(
   // second stale-format duplicate behind.
   const nextLedger = Object.create(null) as Record<string, HostVerificationReceipt>
   for (const [key, existing] of Object.entries(ledger)) {
+    // Retire an old composite row for this exact file even if the old raw `::` key remains in
+    // an upgraded ledger (collision-safe keys encode colons, so the key string has changed).
+    if (hasFileName && existing.dir === relDir && existing.fileName === fileName) continue
     if (hasFileName && key === relDir) {
       const legacyFileName = existing.fileName
       if (legacyFileName === undefined || normalizeReceiptDir(legacyFileName) === fileName) continue
     }
     nextLedger[key] = existing
   }
-  nextLedger[hasFileName ? hostReceiptKey(relDir, fileName) : relDir] = entry
+  let entryKey = hasFileName ? hostReceiptKey(relDir, fileName) : relDir
+  if (hasFileName) {
+    const occupant = nextLedger[entryKey]
+    if (occupant !== undefined && (occupant.dir !== relDir || occupant.fileName !== fileName)) {
+      // A legacy dir-only row can itself be named like a composite key (`deliverables/a::b.md`).
+      // Never overwrite it: fall back to the NUL-prefixed tuple key.
+      entryKey = hostReceiptTupleKey(relDir, fileName)
+    }
+  }
+  nextLedger[entryKey] = entry
   const entries = Object.entries(nextLedger)
     .sort((a, b) => b[1].verifiedAt.localeCompare(a[1].verifiedAt))
     .slice(0, RECEIPTS_MAX_ENTRIES)

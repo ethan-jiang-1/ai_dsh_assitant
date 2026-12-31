@@ -347,11 +347,14 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         navReq.run(
           async ({ isCurrent }) => {
             try {
-              if (archivedSet.has(opts.sid) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
+              if (!isCurrent()) return
+              if (opts.matter != null && opts.matter.status === 'archived') {
+                // Host reopenMatter owns the native workspace unarchive for matters.
+                await store.reopenMatter(opts.matter.matterId)
+              } else if (archivedSet.has(opts.sid) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
+                // Topics have no matter route: their native unarchive stays client-owned.
                 await ctx.uiWorkspace.unarchiveSession(opts.sid)
               }
-              if (!isCurrent()) return
-              if (opts.matter != null && opts.matter.status === 'archived') await store.reopenMatter(opts.matter.matterId)
               if (!isCurrent()) return
               openSessionAndClose(ctx, opts.sid)
               toastOk(opts.restoredMsg)

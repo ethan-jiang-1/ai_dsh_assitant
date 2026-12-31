@@ -77,6 +77,16 @@ export const read = (filePath: string): string => readFileSync(filePath, 'utf8')
 
 export const MAINTENANCE_SCAN_ROOTS: readonly string[] = ['checks', 'probes', 'tools']
 
+/** Source suffixes covered by the maintenance-script isolation scans (Gates 9/10). */
+export const MAINTENANCE_SOURCE_EXTENSIONS: readonly string[] = [
+  '.mjs', '.cjs', '.js', '.jsx', '.ts', '.tsx', '.mts', '.cts', '.sh', '.py',
+]
+
+/** TypeScript/JavaScript suffixes that can be parsed by the maintenance-root AST gates. */
+export const MAINTENANCE_CODE_EXTENSIONS: readonly string[] = MAINTENANCE_SOURCE_EXTENSIONS.filter(
+  extension => extension !== '.sh' && extension !== '.py',
+)
+
 /**
  * Recursively list files under `directory` filtered by extension, skipping VCS and node_modules.
  */
@@ -90,6 +100,16 @@ export function walk(directory: string, extensions: readonly string[]): string[]
     else if (extensions.some(extension => name.endsWith(extension))) found.push(filePath)
   }
   return found.sort()
+}
+
+/** Ordered source files under the three maintenance roots, shared by Gates 9 and 10. */
+export function maintenanceSourceFiles(repoRoot: string): string[] {
+  return MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), MAINTENANCE_SOURCE_EXTENSIONS))
+}
+
+/** Ordered JS/TS-family files under the three maintenance roots for AST-based gates. */
+export function maintenanceCodeFiles(repoRoot: string): string[] {
+  return MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), MAINTENANCE_CODE_EXTENSIONS))
 }
 
 /**

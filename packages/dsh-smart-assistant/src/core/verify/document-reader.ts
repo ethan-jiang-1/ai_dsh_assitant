@@ -470,26 +470,148 @@ function unescapePdfString(raw: string): string {
   return raw.replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' ')
 }
 
+function isPdfWhitespace(ch: string | undefined): boolean {
+  return ch !== undefined && /\s/u.test(ch)
+}
+
+function skipPdfWhitespace(text: string, start: number): number {
+  let i = start
+  for (;;) {
+    while (i < text.length && isPdfWhitespace(text[i])) i += 1
+    if (text[i] !== '%') return i
+    i = skipPdfComment(text, i)
+  }
+}
+
+function skipPdfComment(text: string, start: number): number {
+  let i = start + 1
+  while (i < text.length && text[i] !== '\n' && text[i] !== '\r') i += 1
+  if (text[i] === '\r' && text[i + 1] === '\n') return i + 2
+  return i < text.length ? i + 1 : i
+}
+
+/** Read one balanced PDF literal string without backtracking across the whole block. */
+function readPdfLiteral(text: string, start: number): { readonly value: string; readonly end: number } | undefined {
+  let depth = 1
+  let value = ''
+  for (let i = start + 1; i < text.length; i += 1) {
+    const ch = text[i]
+    if (ch === '\\') {
+      value += ch
+      const next = text[i + 1]
+      if (next !== undefined) {
+        value += next
+        i += 1
+      }
+      continue
+    }
+    if (ch === undefined) break
+    if (ch === '(') {
+      depth += 1
+      value += ch
+      continue
+    }
+    if (ch === ')') {
+      depth -= 1
+      if (depth === 0) return { value, end: i + 1 }
+      value += ch
+      continue
+    }
+    value += ch
+  }
+  return undefined
+}
+
+function readPdfNumber(text: string, start: number): { readonly value: number; readonly end: number } | undefined {
+  let i = start
+  if (text[i] === '-') i += 1
+  const digitsStart = i
+  while (i < text.length && text[i] !== undefined && /[0-9]/u.test(text[i] ?? '')) i += 1
+  if (i === digitsStart) return undefined
+  if (text[i] === '.') {
+    const fractionStart = i + 1
+    i = fractionStart
+    while (i < text.length && text[i] !== undefined && /[0-9]/u.test(text[i] ?? '')) i += 1
+    if (i === fractionStart) i = fractionStart - 1
+  }
+  return { value: Number(text.slice(start, i)), end: i }
+}
+
+/** Read a PDF `[...] TJ` text operand in one pass; nested `[` invalidates the operand. */
+function readPdfTextArray(text: string, start: number): { readonly value: string; readonly end: number } | undefined {
+  let combined = ''
+  for (let i = start + 1; i < text.length; i += 1) {
+    const ch = text[i]
+    if (ch === undefined) break
+    if (ch === '%') {
+      i = skipPdfComment(text, i) - 1
+      continue
+    }
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (ch === '[') return undefined
+    if (ch === ']') return { value: combined, end: i + 1 }
+    if (ch === '(') {
+      const literal = readPdfLiteral(text, i)
+      if (literal === undefined) return undefined
+      combined += unescapePdfString(literal.value)
+      i = literal.end - 1
+      continue
+    }
+    if (ch === '-' || (ch >= '0' && ch <= '9')) {
+      const number = readPdfNumber(text, i)
+      if (number !== undefined) {
+        if (number.value <= -120 && combined !== '' && !combined.endsWith(' ')) combined += ' '
+        i = number.end - 1
+        continue
+      }
+    }
+  }
+  return undefined
+}
+
 function extractPdfTextFromBlock(body: string): string[] {
   const out: string[] = []
-  const opRe = /(\[(?:[^\[\]()\\]|\\.|\((?:[^()\\]|\\.)*\))*\]\s*TJ|\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|"))/g
-  for (const m of body.matchAll(opRe)) {
-    if (m[2] !== undefined) {
-      const text = foldEmbeddedNewlines(unescapePdfString(m[2])).trim()
-      if (text !== '') out.push(text)
-    } else {
-      const arr = m[1] ?? ''
-      let combined = ''
-      for (const tok of arr.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)|(-?\d+(?:\.\d+)?)/g)) {
-        if (tok[1] !== undefined) {
-          combined += unescapePdfString(tok[1])
-        } else if (tok[2] !== undefined && Number(tok[2]) <= -120 && combined !== '' && !combined.endsWith(' ')) {
-          combined += ' '
-        }
-      }
-      const trimmed = foldEmbeddedNewlines(combined).trim()
-      if (trimmed !== '') out.push(trimmed)
+  let i = 0
+  while (i < body.length) {
+    const ch = body[i]
+    if (ch === '%') {
+      i = skipPdfComment(body, i)
+      continue
     }
+    if (ch === '[') {
+      const array = readPdfTextArray(body, i)
+      if (array !== undefined) {
+        const after = skipPdfWhitespace(body, array.end)
+        if (body.startsWith('TJ', after)) {
+          const text = foldEmbeddedNewlines(array.value).trim()
+          if (text !== '') out.push(text)
+          i = after + 2
+          continue
+        }
+        i = array.end
+        continue
+      }
+      i += 1
+      continue
+    }
+    if (ch === '(') {
+      const literal = readPdfLiteral(body, i)
+      if (literal === undefined) break
+      const after = skipPdfWhitespace(body, literal.end)
+      const operatorLength = body.startsWith('Tj', after) ? 2 : body[after] === "'" || body[after] === '"' ? 1 : 0
+      if (operatorLength > 0) {
+        const text = foldEmbeddedNewlines(unescapePdfString(literal.value)).trim()
+        if (text !== '') out.push(text)
+        i = after + operatorLength
+        continue
+      }
+      i = literal.end
+      continue
+    }
+    i += 1
   }
   return out
 }

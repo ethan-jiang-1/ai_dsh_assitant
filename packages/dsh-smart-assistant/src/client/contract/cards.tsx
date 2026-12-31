@@ -380,13 +380,11 @@ export function fmtRoutineReason(r: RoutineSpec, state: CabinetStateSnapshot, la
 type ArchivableMatter = Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>
 
 const unarchiveAndReopenMatter = async (
-  ctx: ClientContext,
   store: CabinetClientStore,
   matter: Pick<MatterRecord, 'matterId' | 'sessionId'>,
 ): Promise<void> => {
-  if (typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
-    await ctx.uiWorkspace.unarchiveSession(matter.sessionId)
-  }
+  // Host reopenMatter owns the native workspace unarchive (single owner); a second client call
+  // can only introduce a race after a successful host receipt.
   await store.reopenMatter(matter.matterId)
 }
 
@@ -398,7 +396,7 @@ export const restoreArchivedMatter = async (
   reopenView = false,
 ): Promise<boolean> => {
   try {
-    await unarchiveAndReopenMatter(ctx, store, matter)
+    await unarchiveAndReopenMatter(store, matter)
     if (reopenView) safeOpenSession(ctx, matter.sessionId, lang)
     toastOk(tr(`已恢复办理「${matter.title}」`, `Reopened "${matter.title}"`, lang))
     return true
@@ -519,7 +517,7 @@ export const archiveReadyMattersBatch = async (
     label: tr('撤销全部', 'Undo all', lang),
     onClick: () => {
       void (async () => {
-        const undone = await Promise.allSettled(succeeded.map(m => unarchiveAndReopenMatter(ctx, store, m)))
+        const undone = await Promise.allSettled(succeeded.map(m => unarchiveAndReopenMatter(store, m)))
         const restored = new Set(succeeded.flatMap((m, i) => (undone[i]?.status === 'fulfilled' ? [m.matterId] : [])))
         const restoreFailed = succeeded.length - restored.size
         // Return to the matter the user was viewing only when that matter itself came back and

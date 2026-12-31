@@ -701,14 +701,9 @@ describe('5 high-frequency panels concurrency migration', () => {
 
   it('ActionBoard deduplicates archive clicks per matter, runs distinct matters concurrently, and cancels stale reopen nav', async () => {
     const matterReqs: { action: string; matterId: string; d: Deferred<Response> }[] = []
-    const unarchiveReqs: Deferred<undefined>[] = []
     const opened: string[] = []
     const archiveSession = vi.fn(async () => {})
-    const unarchiveSession = vi.fn(async () => {
-      const d = deferred<undefined>()
-      unarchiveReqs.push(d)
-      return d.promise
-    })
+    const unarchiveSession = vi.fn(async () => {})
     function useWorkspaces<R>(sel: (snap: { readonly archivedSessionIds?: readonly string[] }) => R): R {
       return sel({ archivedSessionIds: ['sess-arch'] })
     }
@@ -761,30 +756,26 @@ describe('5 high-frequency panels concurrency migration', () => {
 
     fireEvent.click(view.getByTestId('dsha-board-arch-toggle'))
 
-    // Cancelling mid-unarchiveSession skips store.reopenMatter, navigation, and toast.
+    // Host-owned reopen: no client unarchiveSession, and a newer nav cancels the late response.
     fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
     fireEvent.click(view.getByTestId('dsha-home-anchor'))
-    expect(unarchiveReqs).toHaveLength(1)
+    expect(matterReqs).toHaveLength(3)
+    expect(unarchiveSession).not.toHaveBeenCalled()
     expect(opened).toEqual(['sess-chief'])
     await act(async () => {
-      unarchiveReqs[0]?.resolve(undefined)
+      matterReqs[2]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'archived' } }))
       await Promise.resolve()
     })
-    expect(matterReqs).toHaveLength(2)
     expect(opened).toEqual(['sess-chief'])
     expect(document.body.textContent).not.toContain('已恢复办理')
     await act(async () => { await Promise.resolve() })
 
     // Superseded reopen resolve must not navigate or emit a toast.
     fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
-    await act(async () => {
-      unarchiveReqs[1]?.resolve(undefined)
-      await Promise.resolve()
-    })
-    expect(matterReqs).toHaveLength(3)
+    expect(matterReqs).toHaveLength(4)
     fireEvent.click(view.getByTestId('dsha-home-anchor'))
     await act(async () => {
-      matterReqs[2]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'archived' } }))
+      matterReqs[3]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'archived' } }))
       await Promise.resolve()
     })
     expect(opened).toEqual(['sess-chief', 'sess-chief'])
@@ -795,14 +786,10 @@ describe('5 high-frequency panels concurrency migration', () => {
     // Superseded reopen rejection must not emit a toast either.
     await act(async () => { await Promise.resolve() })
     fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
-    await act(async () => {
-      unarchiveReqs[2]?.resolve(undefined)
-      await Promise.resolve()
-    })
-    expect(matterReqs).toHaveLength(4)
+    expect(matterReqs).toHaveLength(5)
     fireEvent.click(view.getByTestId('dsha-home-anchor'))
     await act(async () => {
-      matterReqs[3]?.d.reject(new Error('stale reopen failed'))
+      matterReqs[4]?.d.reject(new Error('stale reopen failed'))
       await Promise.resolve()
     })
     expect(document.body.textContent).not.toContain('stale reopen failed')
@@ -812,14 +799,10 @@ describe('5 high-frequency panels concurrency migration', () => {
     await act(async () => { await Promise.resolve() })
     const openedBeforeActive = opened.length
     fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
-    await act(async () => {
-      unarchiveReqs[3]?.resolve(undefined)
-      await Promise.resolve()
-    })
-    expect(matterReqs).toHaveLength(5)
+    expect(matterReqs).toHaveLength(6)
     expect(ToastOverlay).not.toBeNull()
     await act(async () => {
-      matterReqs[4]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'turned' } }))
+      matterReqs[5]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'turned' } }))
       await Promise.resolve()
     })
     await waitFor(() => { expect(opened.length).toBe(openedBeforeActive + 1) })
@@ -830,14 +813,10 @@ describe('5 high-frequency panels concurrency migration', () => {
     await act(async () => { await Promise.resolve() })
     const openedBeforeUnmount = opened.length
     fireEvent.click(view.getByTestId('dsha-board-item-m-arch-1'))
-    await act(async () => {
-      unarchiveReqs[4]?.resolve(undefined)
-      await Promise.resolve()
-    })
-    expect(matterReqs).toHaveLength(6)
+    expect(matterReqs).toHaveLength(7)
     view.unmount()
     await act(async () => {
-      matterReqs[5]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'turned' } }))
+      matterReqs[6]?.d.resolve(jsonResp({ ok: true, matter: { ...makeBaseState().matters[2], status: 'turned' } }))
       await Promise.resolve()
     })
     expect(opened).toHaveLength(openedBeforeUnmount)
@@ -848,17 +827,14 @@ describe('5 high-frequency panels concurrency migration', () => {
     const view2 = render(React.createElement(Board, { wide: true, useWorkspaces }))
     fireEvent.click(view2.getByTestId('dsha-board-arch-toggle'))
     fireEvent.click(view2.getByTestId('dsha-board-item-m-arch-1'))
-    await act(async () => {
-      unarchiveReqs[5]?.resolve(undefined)
-      await Promise.resolve()
-    })
-    expect(matterReqs).toHaveLength(7)
+    expect(matterReqs).toHaveLength(8)
     view2.unmount()
     await act(async () => {
-      matterReqs[6]?.d.reject(new Error('unmounted reopen failed'))
+      matterReqs[7]?.d.reject(new Error('unmounted reopen failed'))
       await Promise.resolve()
     })
     expect(document.body.textContent).not.toContain('unmounted reopen failed')
+    expect(unarchiveSession).not.toHaveBeenCalled()
     overlayView.unmount()
     clearCabinetToast()
   })

@@ -15,7 +15,7 @@
   - `shared/dream/`：DREAM 后台整理持久目录（`state.json`、`runs/`、`staging/`、`applies/`、`snapshots/`、`suppressions.json`、`journal.jsonl`），承接首槽补偿与闲置节流、8 断点崩溃恢复、注入预算 `75%` 门限计量与行级回退；模型侧全树禁读禁写。
 - **能力成长与溯源账本**：
   - `shared/growth-proposals.json` & `shared/growth-telemetry.json`：指令层（`skill`/避坑补丁/`rule`/`prune`）与资料入库（`knowledge`）待审提案及权威遥测账本（不写入会话插件事件）。提案状态机合法动作集三端单一共享：`pending` 可 `confirm`/`dismiss`，`applied` 仅 `revert`（`knowledge` 不可撤回），终态无动作，未知 kind 仅 `dismiss`，非法迁移返回 HTTP `409`。定制技能更新保留 `title`/`tiers`/`seats` 元数据；规则应用/撤回守 `200` 行 / `25 KB`；非主入口模型直调 `ingest_knowledge` 传 `scope: 'shared'` 返回 HTTP `403`。
-  - `shared/session-taint.json`、`shared/verification-receipts.json`、`shared/deliverable-provenance.json`：位于 `<deskDir>` 之外并受 `shared/*.json` 写保护。分别存会话污点、宿主已验证回执（唯一可授 `host-recomputed` 的信任源，键 `<relDir>::<fileName>` 逐文件签发并向后兼容旧 `relDir` 键，持久化 `sourceFingerprints`；正文哈希或引用源变动即失效为 `receiptStale`）、与核验绿标解耦的交付物归属协作台账（记录 1v1/分话题/子代理/核验者及关联 `matterIds`/`sourceSessionIds`）；交付列表缓存随回执、归属、快照与席位版本变化实时失效。
+  - `shared/session-taint.json`、`shared/verification-receipts.json`、`shared/deliverable-provenance.json`：位于 `<deskDir>` 之外并受 `shared/*.json` 写保护。分别存会话污点、宿主已验证回执（唯一可授 `host-recomputed` 的信任源，逐文件签发并向后兼容旧 `relDir` 键；普通键为 `<relDir>::<fileName>`，含 `:` 的路径或已被 legacy 行占用的键用 NUL 前缀的 `receipt-v2:<JSON tuple>` 避免 `::` 碰撞；持久化 `sourceFingerprints`，正文哈希或引用源变动即失效为 `receiptStale`）、与核验绿标解耦的交付物归属协作台账（记录 1v1/分话题/子代理/核验者及关联 `matterIds`/`sourceSessionIds`）；交付列表缓存随回执、归属、快照与席位版本变化实时失效。
   - `shared/inbox-seen.json`：收件箱已分诊/忽略指纹账本（`SafeBoundaryFs`，LRU `500`，内容哈希指纹），供 `DeskInboxWatcher` 在重启、HMR 与工作台搬家后继续压制已处理文件，同时让未处理文件重新上浮。
 - **知识与机密资料**：
   - `shared/confidential/`：仅高密级席位可读。

@@ -7,6 +7,7 @@
  * @module src/core/verify/verifier
  */
 import type { SeatSpec } from '../roster/types.ts'
+import type { HardGuardContext } from '../ifc/index.ts'
 import type { Figure, FigureTotal } from '../types.ts'
 import type { SourceFingerprint } from './freshness.ts'
 
@@ -30,6 +31,11 @@ export interface DeliverableVerificationContext {
   readonly totals: readonly FigureTotal[]
   /** Optional source freshness fingerprints supplied by the caller. */
   readonly sourceFingerprints: readonly SourceFingerprint[]
+  /**
+   * Frozen host hard-guard context for this call. The built-in verifier reuses it for citation
+   * security checks instead of rebuilding a partial context; extension verifiers may read it too.
+   */
+  readonly hardGuard?: HardGuardContext
   /** Optional caller abort signal propagated from `verify_deliverable` `exec.signal` (S2). */
   readonly signal?: AbortSignal
 }

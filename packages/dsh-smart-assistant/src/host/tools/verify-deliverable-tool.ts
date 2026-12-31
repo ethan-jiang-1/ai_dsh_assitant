@@ -28,13 +28,10 @@ import {
   racePromiseWithAbort,
 } from './shared.ts'
 
-function runBuiltinVerification(
-  host: CabinetHostService,
-  vCtx: DeliverableVerificationContext,
-): DeliverableVerificationOutcome {
+function runBuiltinVerification(vCtx: DeliverableVerificationContext): DeliverableVerificationOutcome {
   const issues: string[] = []
   const warnings: string[] = []
-  const { targetFile, baseWorkspace, markdown, seat, deskDir, checkMemoStructure, figures, totals, sourceFingerprints } = vCtx
+  const { targetFile, baseWorkspace, markdown, checkMemoStructure, figures, totals, sourceFingerprints } = vCtx
 
   // Relative-link & label-consistency gate (BUG-100/102)
   const fileDir = dirname(targetFile)
@@ -112,16 +109,9 @@ function runBuiltinVerification(
 
   // Citations gate (including :Lstart-Lend & #pN anchors; BUG-373 runs hard guard per local citation)
   const citations = citationsFromRecord(markdown)
-  const guardCtx = {
-    dshHome: host.dshHome,
-    userHome: host.userHome,
-    dataDir: host.dataDir,
-    deskDir,
-    confidentialDir: host.confidentialDir,
-    seat,
-    sessionCwd: baseWorkspace,
-    knowledgeCollections: host.resolveSeatKnowledge(seat, false),
-    toolPolicy: host.listToolPolicies(),
+  const guardCtx = vCtx.hardGuard
+  if (guardCtx === undefined) {
+    throw new Error('verify_deliverable: builtin verifier requires the call-scoped HardGuardContext')
   }
   const safeCitations = citations.filter((c) => {
     const target = c.target.trim()
@@ -184,7 +174,7 @@ export function registerBuiltinDeliverableVerifier(ctx: Context, host: CabinetHo
     id: 'cabinet:builtin-deliverable',
     description: 'Built-in structural links, arithmetic, decision memo, citation, and freshness checks.',
     priority: 0,
-    verify: vCtx => runBuiltinVerification(host, vCtx),
+    verify: vCtx => runBuiltinVerification(vCtx),
   }), 'cabinet-host.builtinDeliverableVerifier')
 }
 
@@ -391,6 +381,7 @@ export function registerVerifyDeliverableTool(
         figures: figList,
         totals: totList,
         sourceFingerprints: allSourceFingerprints,
+        hardGuard: guardCtx,
         signal: exec.signal,
       }
 

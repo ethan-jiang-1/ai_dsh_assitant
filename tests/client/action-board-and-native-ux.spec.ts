@@ -240,13 +240,13 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(m.el.querySelector('[data-testid="dsha-board-group-waiting"]')?.textContent).toContain('周末家庭烧烤')
     expect(m.el.querySelector('[data-testid="dsha-board-group-active"]')?.textContent).toContain('Q4 海外调研')
     expect(m.el.querySelector('[data-testid="dsha-board-group-done"]')?.textContent).toContain('11月销售复盘')
-    // Archived starts collapsed; expanding and clicking unarchives natively
+    // Archived starts collapsed; expanding and clicking lets host reopenMatter own the unarchive.
     expect(m.el.querySelector('[data-testid="dsha-board-item-mtr-arch"]')).toBeNull()
     await act(async () => { (m.el.querySelector('[data-testid="dsha-board-arch-toggle"]') as HTMLButtonElement).click() })
     const archBtn = m.el.querySelector('[data-testid="dsha-board-item-mtr-arch"]') as HTMLButtonElement
     expect(archBtn).not.toBeNull()
     await act(async () => { archBtn.click(); await Promise.resolve(); await Promise.resolve() })
-    expect(unarchived).toEqual(['sess-arch'])
+    expect(unarchived).toEqual([])
     expect(opened.at(-1)).toBe('sess-arch')
     m.unmount()
 
@@ -628,12 +628,12 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(tabClicked).toBe(1)
     mUtil.unmount()
 
-    // BUG-211: archived click calls unarchiveSession + reopenMatter; missing session is caught without reopenMatter
+    // BUG-211: archived click calls host-owned reopenMatter (no client unarchiveSession); missing session is caught without reopenMatter
     const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
     const mBoard = mount(React.createElement(Board, { wide: true, useWorkspaces: sel => sel({ archivedSessionIds: ['sess-arch-ok'] }) }))
     await act(async () => { (mBoard.el.querySelector('[data-testid="dsha-board-arch-toggle"]') as HTMLButtonElement).click() })
     await act(async () => { (mBoard.el.querySelector('[data-testid="dsha-board-item-mtr-arch-ok"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    expect(unarchived).toEqual(['sess-arch-ok'])
+    expect(unarchived).toEqual([])
     expect(matterPosts).toContainEqual({ action: 'reopen', matterId: 'mtr-arch-ok' })
 
     const postsBeforeMissing = matterPosts.length
@@ -1430,7 +1430,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     await act(async () => { (mb.el.querySelector('[data-testid="dsha-home-anchor"]') as HTMLButtonElement).click() })
     resolveReopen(Response.json({ ok: true, matter: { ...makeStatePayload().matters[3], status: 'turned' } }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(reopenedCalls).toEqual(['sess-arch'])
+    expect(reopenedCalls).toEqual([])
     expect(opened400.at(-1)).toBe('sess-chief')
     mb.unmount()
 
