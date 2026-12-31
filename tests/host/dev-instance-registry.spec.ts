@@ -78,6 +78,22 @@ describe('dev instance isolation (BUG-156 & BUG-266)', () => {
     expect(legacyCheck.reasons.some(r => r.includes('launch args'))).toBe(false)
   })
 
+  it('treats the dev port as part of the launch args: switching ports invalidates reuse', () => {
+    const entry = {
+      profile: 'dev',
+      home: '/home/a',
+      url: 'http://127.0.0.1:3085/?token=x',
+      pid: 1,
+      dshArgs: ['--port', '3085'],
+      startedAt: Date.now(),
+    }
+    const samePort = instanceReusable({ repoRoot, profile: 'dev', home: '/home/a', entry, expectedArgs: ['--port', '3085'] })
+    expect(samePort.reasons.some(r => r.includes('launch args'))).toBe(false)
+
+    const otherPort = instanceReusable({ repoRoot, profile: 'dev', home: '/home/a', entry, expectedArgs: ['--port', '3086'] })
+    expect(otherPort.reasons.join(' ')).toContain('launch args')
+  })
+
   it('invalidates reusable dev instance when <home>/cabinet/tool-policies.yaml is newer than startedAt (BUG-630)', () => {
     const fakeHome = mkdtempSync(join(tmpdir(), 'dev-inst-tp-'))
     tempHomes.push(fakeHome)

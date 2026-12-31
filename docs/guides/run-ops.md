@@ -3,10 +3,15 @@
 ## 一、日常起停
 
 ```sh
-pnpm start                # 自动复用健康实例（或新起）；preflight 绿才交 URL
+pnpm start                # 自动复用健康实例（或新起）；缺省 3085；preflight 绿才交 URL
 pnpm start -- --fresh     # 强制新起实例
+ASSISTANT_DEV_PORT=3090 pnpm start   # 换端口；0 = 让 OS 分配
 pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply 清理）
 ```
+
+`pnpm start` 的缺省端口是 3085（`ASSISTANT_DEV_PORT` 覆写，`0` = OS 分配）；端口进实例账本的
+launch args，换口不会复用旧口实例。`pnpm start -- --port N` 不生效（启动器末尾追加自己的
+`--port`，Commander 取最后值）。`pnpm e2e:ui` 默认 `ASSISTANT_DEV_PORT=0`，不占 3085。
 
 > **测试 / 验收不要用 `pnpm start`**：Agent 或人做浏览器与 headless 验收时用 `pnpm e2e:ui`（Web）或 `pnpm e2e:dsh`（CLI 探针）。它们使用专用测试世界 `runtime/e2e/`，不碰用户 `pnpm start` 的 dev home；自动化 run 成功即回收、失败保留现场。清测试数据用 `pnpm e2e:clean`（`--runs` 只清自动化现场，`--dry-run` 只列）。设计与取舍见 [E2E 测试世界 Agent Note](../../notes/implemented/testing/2026-12-16-e2e-test-world-isolation.md)。
 
@@ -50,6 +55,8 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | `dev-task` 报 pending 服务 | 检查 `packages/dsh-smart-assistant/headless.patch.yml` 是否将 `cabinet-roster` 置为 `disabled: true` |
 | 旧 V1 profile 升级后报 `agent-preset/not-found` | 运行 `bash tools/dev/setup.sh`（dev）或 `node packages/dsh-smart-assistant/bootstrap.mjs --cleanup-legacy` 清理旧 `selectedDefault: assistant` |
 | 界面不跟随浏览器深浅色（深色浏览器里仍是浅色） | 该 profile 的 `cordis.patch.yml` 存了一条显式外观偏好（`ui-theme` 的 `preference: light`/`dark`），它会一比一压过 `prefers-color-scheme`；交接块「外观：」与 preflight 的 `theme:` 行会说明这一点。在 Settings → 外观 选「跟随系统」即回到跟随——这是持久化选择，不是启动参数 |
+| 启动/巡检弹出 danger-full-access 授权卡 | 多用了 `plugin_manager` 巡检（含 `list_plugins`）：DSH 对这个工具的每个 action 都先做 danger-full-access 提权（平台行为，非本插件）。启动/重启只走 `pnpm start`，挂载状态看交接的 `pluginInventory` 行、`pnpm dev:probe`、`cordis_inspect` 或 profile 文件；细节见 [`dev-startup`](../../.agents/skills/dev-startup/SKILL.md) |
+| 3085 已被别的进程占用 | `pnpm start` 会起不来（DSH 报端口占用）。用 `ASSISTANT_DEV_PORT=<空闲端口> pnpm start` 换口；别占 3080（DSH web 缺省）或 3083（deep-research run 通道） |
 | `vendor/dsh` 产物缺失导致起不来 | 执行 `bash tools/dev/prepare.sh`（或 `pnpm repair-vendor`） |
 | `pnpm typecheck` / `pnpm ready` 报缺 `lib/` | 干净 clone 尚未 `pnpm build`：执行 `pnpm build` 后再跑。`pnpm ready` 只读检查 vendor 产物与本包 `lib/`，不碰 `~/.dsh` |
 | `dsh plugin add` 报 `ERR_PNPM_UNEXPECTED_STORE` | profile 的 `node_modules` 记录的 pnpm store 与 `setup.sh` 钉的 `<repo>/.pnpm-store` 不一致（例如上一次装来自全局 store）。`bash tools/dev/setup.sh` 重装前会自动 `pnpm install --force --config.store-dir=<repo>/.pnpm-store` 对齐；手工修法同上 |

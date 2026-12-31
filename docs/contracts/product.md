@@ -32,7 +32,7 @@
 
 ## 二、已拍定核心结构（Q1–Q3）
 
-1. **分发包与纯核分层**：对外唯一分发包 `packages/dsh-smart-assistant/`（`0.5.0`，适配 DSH `>=0.3.0-rc.4 <0.4.0-0`），纯核住 `src/core/`（零 `@deepseek-ai/*` 依赖，只经 barrel 触达），由 `tsdown` 自闭打包进 `lib/`。
+1. **分发包与纯核分层**：对外唯一分发包 `packages/dsh-smart-assistant/`（`0.5.1`，适配 DSH `>=0.3.0-rc.4 <0.4.0-0`），纯核住 `src/core/`（零 `@deepseek-ai/*` 依赖，只经 barrel 触达），由 `tsdown` 自闭打包进 `lib/`。
 2. **声明式席位**：运行时只认三档模板（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与席位声明字段，零示范席位 ID 硬编码；默认 4 席仅作 `packs/executive-cabinet/` 首次幂等蓝图包（由 `.pack-lock.json` 防覆盖与防复生）。
 3. **干净工作台**：默认 `<cabinetHome>/`（`<dshHome>/cabinet/`）与 `<deskDir>/`（`<cabinetHome>/desk/`），首次幂等播种且永不覆盖用户修改，运行中支持更换工作台并经 6 步轮转无损迁移日程。
 

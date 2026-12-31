@@ -2,7 +2,7 @@
 # 一键启动 —— 「启动一下这个」的默认落点，把原先要记的那串收成一条命令：
 #
 #   submodule/install（缺才补）→ prepare（vendor 产物）→ setup（dev/dev-task profile）
-#   → 产物自证（陈旧即 build）→ 起 dev Web（--port 0，OS 分配端口 + token 鉴权）
+#   → 产物自证（陈旧即 build）→ 起 dev Web（缺省 3085，ASSISTANT_DEV_PORT 覆写 + token 鉴权）
 #   → preflight 绿了才交 URL
 #
 # 为什么存在：这四步原先写在命令表里靠人按序敲（漏一条的失败点是句无关的报错），而另外两条
@@ -21,6 +21,8 @@
 # 为止，`--port` 之后的 `--patch` 不会到达 CLI（CLI 参数解析边界）。
 #   例：pnpm start -- --patch <path-to-patch.yml>
 #   例：pnpm start --fresh        # 忽略在跑的实例，强制新起一个
+#   端口：缺省 3085，`ASSISTANT_DEV_PORT` 覆写（0 = 让 OS 分配）；dsh 的 --port 透传会被
+#   启动器末尾追加的 --port 覆盖（Commander 取最后值），改口只认这个环境变量。
 #
 # 两件后来加的事（2026-11-05，起因是"这次启动怎么这么久"）：
 #   · **计时**：每一步打印耗时。那次坏样本 36.8s vs 热启动 12.4s，而脚本此前不留任何分段证据，
@@ -61,6 +63,13 @@ for arg in "$@"; do
   elif [ "$arg" = "--" ]; then continue
   else dsh_args+=("$arg"); fi
 done
+
+# 缺省端口：3085（同级 deep-research 的 run 通道占 3083；3080 是 DSH web 自己的缺省）。
+# `ASSISTANT_DEV_PORT` 覆写，0 = 让 OS 分配空闲口。启动器在 dsh 参数末尾追加 --port，
+# Commander 取最后值，所以 `pnpm start -- --port N` 的透传值不生效（一直是这个行为）。
+dev_port="$(node "$repo_root/tools/dev/dev-port.ts")"
+# 账本比对与起 Web 用同一份参数：端口进 dshArgs，换口就不会复用旧口实例。
+launch_args=("${dsh_args[@]+"${dsh_args[@]}"}" --port "$dev_port")
 
 # 交接（复用与新起共用一个出口）：第一行 `URL: …` 是交付物（Agent 可直接 grep），随后是
 # 人读 banner；摘掉 EXIT trap 后退出。
@@ -126,7 +135,7 @@ step "产物自证（lib/ 与 src/ 不一致就 build）" node tools/dev/ensure-
 profile="${ASSISTANT_DEV_PROFILE:-dev}"
 instance() { node "$repo_root/tools/dev/instance.ts" "$@"; }
 if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
-  existing="$(instance --check "$repo_root" "$profile" 2>/dev/null || true)"
+  existing="$(instance --check "$repo_root" "$profile" -- "${launch_args[@]}" 2>/dev/null || true)"
   if [ -n "$existing" ]; then
     echo "▸ 已有健康的 $profile 实例（复用；--fresh 可强制新起）"
     if preflight_out="$(pnpm preflight "$existing" 2>&1)"; then
@@ -174,10 +183,12 @@ cleanup() {
 # 交接前明确 `trap - EXIT` 把它摘掉。
 trap cleanup EXIT INT TERM
 
-printf '▸ 起 dev Web（--port 0 = OS 分配端口 + token 鉴权；detach = 交接后独立存活）\n'
-: > "$log"
+printf '▸ 起 dev Web（--port %s（0 = OS 分配端口）+ token 鉴权；detach = 交接后独立存活）\n' "$dev_port"
+# 换新 inode 而不是原地截断：旧实例的 pnpm 包装器可能还持有 server.log 的 fd 并在被杀后
+# 补写 ELIFECYCLE，原地截断会留下 NUL 洞，让 BSD grep 把日志判成 binary（BUG-1122）。
+rm -f "$log"
 boot_start="$(now_ms)"
-ASSISTANT_DSH_DETACH=1 pnpm dsh --profile "$profile" ${dsh_args[@]+"${dsh_args[@]}"} --port 0 --no-open > "$log" 2>&1 &
+ASSISTANT_DSH_DETACH=1 pnpm dsh --profile "$profile" "${launch_args[@]}" --no-open > "$log" 2>&1 &
 server_pid=$!
 
 # 抓 URL：CLI 打出 `dsh web: http://127.0.0.1:<port>/?token=<...>`（Rust 侧与 CLI 都可能在
@@ -212,6 +223,7 @@ fi
 printf '%s\n' "$preflight_out"
 
 # 记进账本：下一次 `pnpm start` 凭它直接复用（判据 = tools/dev/instance.ts）；
-# 透传 dsh_args，确保 `--debug` / 自定义 `--patch` 起出来的实例绝不会被无参 `pnpm start` 静默复用。
-instance --record "$repo_root" "$profile" "$url" "${service_pid:-$server_pid}" -- ${dsh_args[@]+"${dsh_args[@]}"}
+# 透传 launch_args（含端口），确保 `--debug` / 自定义 `--patch` / 换口起出来的实例绝不会被
+# 无参 `pnpm start` 静默复用。
+instance --record "$repo_root" "$profile" "$url" "${service_pid:-$server_pid}" -- "${launch_args[@]}"
 handover "$url" "$service_pid" "新起" "$(appearance_line "$preflight_out")" "$(locale_line "$preflight_out")"

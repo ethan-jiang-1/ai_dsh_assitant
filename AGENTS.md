@@ -5,7 +5,7 @@
 
 ## 这是什么 & 3 步开工
 
-`dsh-smart-assistant`（`0.5.0`）是运行在 DSH 上的可配桌面幕僚团插件：零 `@deepseek-ai/*` 依赖纯核住 [`src/core/`](packages/dsh-smart-assistant/src/core/)，极薄适配层拆为通用 `cabinet-host` 与 Web 专有 `cabinet-roster`（保留原生 `ui-sidebar`），默认 4 席蓝图仅住 [`packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)。
+`dsh-smart-assistant`（`0.5.1`）是运行在 DSH 上的可配桌面幕僚团插件：零 `@deepseek-ai/*` 依赖纯核住 [`src/core/`](packages/dsh-smart-assistant/src/core/)，极薄适配层拆为通用 `cabinet-host` 与 Web 专有 `cabinet-roster`（保留原生 `ui-sidebar`），默认 4 席蓝图仅住 [`packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)。
 
 1. **读架构与地图**：[`docs/architecture.md`](docs/architecture.md) · [`docs/README.md`](docs/README.md) · [`GLOSSARY.md`](GLOSSARY.md)
 2. **改代码先认 owner**：[`packages/README.md`](packages/README.md) · [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) · 五份合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md) · [`agent-behavior.md`](docs/contracts/agent-behavior.md)）
@@ -39,6 +39,8 @@ pnpm check      # build → typecheck → lint → dup → test → verify
 pnpm check:ci   # CI 阻塞地板（与 .github/workflows/ci.yml 同清单）
 ```
 
+启动/重启只走 `pnpm start`（零审批细节见 [`dev-startup`](.agents/skills/dev-startup/SKILL.md)）。`plugin_manager` 的每个 action（含 `list_plugins`）都先走 danger-full-access 提权并弹原生授权卡——这是 DSH 平台行为，不是本插件；不要拿它做巡检。挂载状态看 preflight 的 `pluginInventory` 行、`cordis_inspect` 或 profile 文件。
+
 ## 硬规则（保留原编号）
 
 1. **绝不碰 `vendor/dsh`**：只读外部子模块（钉位见 [`vendor/UPSTREAM.md`](vendor/UPSTREAM.md)），严禁修改/打补丁/切分支；仅人类显性要求时走 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`（Gate 5）。
@@ -52,7 +54,7 @@ pnpm check:ci   # CI 阻塞地板（与 .github/workflows/ci.yml 同清单）
 9. **运行与测试隔离**：临时文件经 `tools/dev/tmp.ts` 落 `runtime/tmp/`；一切 E2E/探针/视觉测试只经 `pnpm e2e:ui` / `pnpm e2e:dsh` 用 `runtime/e2e/`，绝不写 `runtime/harness-home`。
 10. **入库边界与仓根闭集**：`lib/`、`runtime/`、`.env.local`、`*.tgz` 一律忽略；新进 git 的仓根目录须先商定并登记于 `checks/gates/commit-safety.ts`（Gate 11）。
 11. **决策记忆的家**：理由住 `notes/`（默认 `none`，判据见 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 与 [`issue-to-note`](_backlog/methods/issue-to-note.md)），现态住 `docs/`（活拥有者入链由 Gate 16 硬守），验收证据住 `_backlog`。
-12. **静默运行（零自找授权）**：插件自发操作先落在受管根（workspace、`<cabinetHome>/`/`<deskDir>/`、`authorizedDirs`），不把原生授权弹窗做成常规步骤；仅用户要求或设计内安全审批可请求授权（[`docs/contracts/product.md`](docs/contracts/product.md) P0）。
+12. **静默运行（零自找授权）**：插件自发操作先落在受管根（workspace、`<cabinetHome>/`/`<deskDir>/`、`authorizedDirs`），不把原生授权弹窗做成常规步骤；研发与评审先点名可能触发原生审批的动作并给变通方案；仅用户要求或设计内安全审批可请求授权（[`docs/contracts/product.md`](docs/contracts/product.md) P0）。
 13. 调研先行：未决问题先开 [`_backlog/research/`](_backlog/research/README.md)（须挂活消费者）。
 14. **收口即归档**：落地即在同一变更里把卡 `git mv` 进 `_backlog/_archive/`（[`backlog-closeout`](.agents/skills/backlog-closeout/SKILL.md)）。
 

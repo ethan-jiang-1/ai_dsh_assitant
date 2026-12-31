@@ -290,7 +290,10 @@ function runInherit(command: string, args: readonly string[], env: NodeJS.Proces
 }
 
 function e2eEnv(home: string): NodeJS.ProcessEnv {
-  return { ...process.env, ASSISTANT_DSH_HOME: home }
+  // The E2E world never claims the dev default port: it lets the OS assign one (0). A caller's
+  // ASSISTANT_DEV_PORT is deliberately overridden here so the test world cannot collide with
+  // the user's `pnpm start` instance.
+  return { ...process.env, ASSISTANT_DSH_HOME: home, ASSISTANT_DEV_PORT: '0' }
 }
 
 function runStart(args: readonly string[]): number {

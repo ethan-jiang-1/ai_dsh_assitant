@@ -6,7 +6,7 @@
 
 ```text
 packages/
-└── dsh-smart-assistant/           # 对外唯一分发包名（0.5.0）；构建期 tsdown 自闭打包 src/core
+└── dsh-smart-assistant/           # 对外唯一分发包名（0.5.1）；构建期 tsdown 自闭打包 src/core
     ├── patches/                   # dsh.bundle.patch 有序拆层：cabinet-core.patch.yml（host/roster/3 档/5 条安全红线）+ executive-shell.patch.yml（纯 UI 降噪；全量行见文件）
     ├── headless.patch.yml         # Headless 根平面隔离与 cabinet-roster 禁用覆写
     ├── personas/general.md        # 通用 persona 唯一可编辑源；pnpm gen-personas 生成 core/headless 两份 patch 标量块（Gate 8 守 freshness）
@@ -71,6 +71,7 @@ packages/
 - 核心运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`；
 - 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `patches/cabinet-core.patch.yml`（Gate 8 硬守）。
 - 开发者可通过 [`tools/dev/overlays/power-user.overlay.yml`](../tools/dev/overlays/power-user.overlay.yml) 安全恢复 `executive-shell.patch.yml` 隐藏的开发者 UI，扩展阶梯与源码图谱见 [`docs/guides/companion-extension-cookbook.md`](guides/companion-extension-cookbook.md) 与 [`docs/reference/customization-atlas.generated.md`](reference/customization-atlas.generated.md)。
+- **DSH 平台行为（非本插件）**：原生 `plugin_manager` 工具由 Standard/PTC/Creator 预设提供，每个 action（含 `list_plugins`/`list_bundles`）都要 `danger-full-access` 或单次批准（[`plugin-manager` README](../vendor/dsh/packages/boot/plugin-manager/README.md)）；不要用它做状态巡检，见 [`run-ops`](guides/run-ops.md)。
 
 ## 五、关键决策与已否决路线（唯一正本在 `notes/`）
 

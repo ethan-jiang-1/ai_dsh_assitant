@@ -26,6 +26,8 @@ Status: implemented
 
 **机械守卫**：冻结旅程 `J1–J12` 结束时扫描所有会话 JSONL，出现任意 `approval/asked` 原生授权事件即红（`verifyFrozenJourneyDiskAndLogs`）；`tests/checks/frozen-journeys-core.test.ts` 以注入一条 `approval/asked` 的负例锁住断言不退化为跳过。
 
+**维护侧同样零自找授权**：DSH 的 `plugin_manager` 工具对每个 action（含 `list_plugins`）都先走 `danger-full-access` 提权并弹原生授权卡，它不是只读状态 API。这是 DSH 原生 `dsh-plugin-manager` 的契约（Standard/PTC/Creator 预设提供，非本插件；见 [`plugin-manager` README](../../../vendor/dsh/packages/boot/plugin-manager/README.md)）。启动/巡检只走 `pnpm start`，挂载状态看 preflight 的 `pluginInventory` 行、`cordis_inspect` 或 profile 文件；入口 [`dev-startup`](../../../.agents/skills/dev-startup/SKILL.md) 保持 model-invocable，`tests/checks/startup-approval-guidance.test.ts` 锁住这条可见性与警告。
+
 ## Alternatives considered
 
 **把原生审批弹窗翻译或美化**——否决。它仍要求用户在不知道上下文的情况下替系统做授权决定；原生 UI 不在本仓可维护的界面面内，伏击点还在。
@@ -53,3 +55,5 @@ Status: implemented
 - `pnpm e2e` — 双端构建后 `J1–J12` 全绿，`approvalAsks=0`、`consoleProblems=0`、`exceptions=0`、`failedRequests=0`。
 - `pnpm verify` — Gate 13/15/16 全绿；Gate 11 红是既有的 `_dist/安装手册.md` provenance 漂移（`packages/dsh-smart-assistant/src/host/ifc-hooks.ts` 自记录构建后变更），本次未触该文件。
 - `pnpm check` — build / typecheck / lint / dup 全绿；测试 889/890，唯一失败为 `tests/client/assembled-web-boot.spec.ts` 的品牌名断言（单独重跑 11/11 绿，与本次改动无关）。
+- `pnpm exec vitest run tests/checks/startup-approval-guidance.test.ts` — 2/2 passed（`dev-startup` 可见 + `plugin_manager` 警告正例；hidden 文本负例见红）。
+- `pnpm check:quick` — build / typecheck 5/5 / lint / dup / verify:fast 17/17 全绿；`pnpm test:checks` — 52 文件 501/501；`pnpm verify` — 17/17。

@@ -400,6 +400,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-1118](BUG-1118-header-awaiting-pill-always-shown-with-sidebar-expanded.md) | isPrimaryMain 分支无条件渲染 collapsedPill；无 sidebar-collapsed 门；与左栏「手头的事」计数重复 | 2026-12-27 |
 | [BUG-1120](BUG-1120-desk-relocate-noop-reports-six-step-success.md) | deskOp 忽略 noop:true，仍把 relocate.state 设 done；cabinet-panel 渲染 6 步搬家完成提示与迁移详情 | 2026-12-27 |
 | [BUG-1121](BUG-1121-heading-facts-evidence-collision.md) | 事实与依据 同时是 memo Facts 与证据节：计算步骤被当引用判 missing-local-file | 2026-12-29 |
+| [BUG-1122](BUG-1122-fresh-restart-log-inode-race.md) | `pnpm start --fresh` 原地截断 `server.log`，旧 pnpm 包装器补写 ELIFECYCLE 留下 NUL 洞，BSD grep 判为 binary → URL 抓取 TypeError；改为 `rm -f "$log"` 换新 inode + 回归测试 | 2026-12-31 |
 
 | [BUG-671](BUG-671-tilde-expansion-parsegap-guard-bypass.md) | `~/` 路径未展开 → fence/WriteApprover 被绕过；全入口按 userHome 展开后再判 | 2026-12-20 |
 | [BUG-672](BUG-672-double-slash-posix-path-mcp-guard-bypass.md) | 双斜杠 POSIX 路径绕过 unkeyed MCP 路径提取；`^/` 含 `//...` 同判 | 2026-12-20 |

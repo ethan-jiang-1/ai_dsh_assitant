@@ -2,7 +2,7 @@
 
 | 命令 | 用途 |
 |---|---|
-| `pnpm start` | 一键准备、构建自证、启动隔离 dev Web 并跑 preflight |
+| `pnpm start` | 一键准备、构建自证、启动隔离 dev Web 并跑 preflight；缺省端口 3085（`ASSISTANT_DEV_PORT` 覆写，0 = OS 分配） |
 | `pnpm e2e:ui` | 在专用测试世界 `runtime/e2e/home` 起隔离 Web（与 `start` 同一套准备 / 自证 / preflight / 实例复用；参数透传如 `--fresh`）。**Agent 验收 / 测试用这个，不碰用户 `pnpm start` 的 dev home** |
 | `pnpm e2e:dsh` | 在专用测试世界 `runtime/e2e/home` 跑 DSH CLI / headless 探针（如 `pnpm e2e:dsh --profile dev-task "…"`），凭据从 dev home 只读投影 |
 | `pnpm e2e:clean` | 清测试世界 `runtime/e2e/`（先停 E2E 区实例；`--runs` 只清自动化失败现场，`--dry-run` 只列）；`runtime/harness-home` 不受影响 |

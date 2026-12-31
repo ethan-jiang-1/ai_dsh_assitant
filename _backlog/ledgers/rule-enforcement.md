@@ -38,7 +38,7 @@
 | 9 | 临时文件只落 `runtime/tmp/`、测试数据只落 `runtime/e2e/` | Gate 10 `scratchPathProblems` | L2 部分 | 取样 = `checks`/`probes`/`tools`；脚本搬到 `packages/` 或 `tests/` 即逃逸；BUG-121 绕过 |
 | 10 | 入库边界 / 仓根闭集 | Gate 11 `rootLayoutProblems` + `trackedContentProblems` | L2 | gitignored 新根目录不可见；BUG-120 绕过 |
 | 11 | 决策记忆的家 | Gate 16 `noteOwnerProblems`（只管「写了之后格式/入链对不对」） | L2 部分 | 「该不该写这条 note」被明确否决为门禁（`notes/rejected/process/2026-11-30-…`） |
-| 12 | 静默运行（零自找授权） | CDP 冻结旅程的零 `approval/asked` 回归断言 | L3 部分 | 只覆盖 12 条被脚本化的旅程 |
+| 12 | 静默运行（零自找授权） | CDP 冻结旅程的零 `approval/asked` 回归断言 + `dev-startup` 模型可见性单测 | L3 部分 | 只覆盖 12 条被脚本化的旅程与启动入口的模型可见性 |
 | 14 | 收口即归档（issue / bug / research 自动退场） | Gate 15 拦已结滞留与无活消费者 research；触发点靠常驻规则 + `backlog-closeout` skill | L2 部分 | 「已经落地却还没翻状态」没有机械信号，只能靠语义审查 |
 
 ## `docs/testing.md` 关键条文

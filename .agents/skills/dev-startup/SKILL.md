@@ -1,8 +1,7 @@
 ---
 name: dev-startup
-description: How this repo's dev Web instance starts — the one command, the stage-by-stage path with the per-stage cost, what keeps a start fast (instance reuse), what invalidates it, and how to measure a regression instead of guessing. Use when asked to start the dev instance, when a start feels slow, or when editing anything under tools/dev/.
+description: How this repo's dev Web instance starts — the one command, the stage-by-stage path with the per-stage cost, what keeps a start fast (instance reuse), what invalidates it, and how to measure a regression instead of guessing. Use when asked to start or restart the dev instance or the plugin's dev Web, when a start feels slow, or when editing anything under tools/dev/.
 whenToUse: Starting or restarting the dev Web instance; a start that feels slow; editing tools/dev/start.sh, dsh.ts, instance.ts, launch-mode.ts or ensure-build.ts.
-disable-model-invocation: true
 ---
 
 # Start the dev instance (and know its path)
@@ -21,6 +20,26 @@ pnpm start --fresh    # ignore the instance registry and boot a new one
 `pnpm e2e:ui` reuses this exact pipeline with `ASSISTANT_DSH_HOME=<repo>/runtime/e2e/home` for
 tests and visual verification (see `tools/dev/e2e-world.ts`); it is never the user's dev instance.
 Keep that home selection in the wrapper, not in `start.sh`'s default-home rule.
+
+## Port: 3085 by default
+
+`pnpm start` hands over on `127.0.0.1:3085`. Override with `ASSISTANT_DEV_PORT=<n>`; `0` lets the
+OS pick a free port. `pnpm start -- --port <n>` is not the knob — the script appends its own
+`--port` last and Commander keeps the last value. The port is part of the recorded launch args, so
+changing it never reuses an instance on the old port. `pnpm e2e:ui` sets `ASSISTANT_DEV_PORT=0`
+so the test world does not compete for 3085.
+
+## The restart path is approval-free
+
+The restart path never calls `plugin_manager`. It is DSH's own plugin-manager tool (not this
+repo's plugin), and every action — `list_plugins` included — goes through a `danger-full-access`
+escalation and raises the native approval card. The start script itself asks for nothing; an
+approval card during a restart came from an extra tool call.
+
+To confirm the plugin is loaded, read what the handover already prints: the preflight
+`pluginInventory: … cabinet-host & cabinet-roster ACTIVE` line. For anything deeper use
+`cordis_inspect` (read-only) or the dev profile's `package.json` / `cordis.patch.yml` under
+`runtime/harness-home/profiles/dev/`. Do not "just list plugins" while diagnosing.
 
 ## The path it takes
 
@@ -96,6 +115,7 @@ The handed-over instance is recorded in `runtime/state/start/instance-<profile>-
 
 - `packages/dsh-smart-assistant/lib/` (any rebuild), the dev overlay, the profile `cordis.patch.yml`,
   the profile `package.json`, and `vendor/UPSTREAM.md` (pin bookkeeping).
+- a different `ASSISTANT_DEV_PORT` (the `--port` is part of the recorded launch args).
 
 Does **not** invalidate: `presets/assistant/skills/**` (watched live root — a new session sees the
 edit), and `cordis.patch.yml` composition edits (`patchReload: live`).
@@ -143,5 +163,6 @@ swings by seconds:
 ## Done when
 
 - [ ] `pnpm start` (or `pnpm start --fresh`) exits `0` and prints `URL: <url>` after a passing preflight.
+- [ ] No `plugin_manager` call was needed and no approval card appeared.
 - [ ] For launcher/startup edits, `⏱` stage timings (and CPU time via `/usr/bin/time -p` for launch-path A/B) are reported from commands actually run.
 - [ ] No profile `cordis.patch.yml`, `profiles/*/package.json`, or `vendor/dsh/` file was hand-edited.
