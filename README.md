@@ -10,7 +10,7 @@
 
   <p>
     <a href="packages/dsh-smart-assistant/package.json"><img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4%20%3C0.4.0-2563eb?style=flat-square" alt="DSH Compatibility"></a>
-    <a href="packages/dsh-smart-assistant/package.json"><img src="https://img.shields.io/badge/version-0.5.1-059669?style=flat-square" alt="Version 0.5.1"></a>
+    <a href="packages/dsh-smart-assistant/package.json"><img src="https://img.shields.io/badge/version-0.5.2-059669?style=flat-square" alt="Version 0.5.2"></a>
     <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-334155?style=flat-square&logo=github" alt="CI Workflow"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d97706?style=flat-square" alt="License: MIT"></a>
   </p>
@@ -113,24 +113,24 @@ flowchart LR
 | Node.js | `^24.22.3 \|\| >=26.13.1`（不支持 Node 22） |
 | pnpm | `>=10.6.0` |
 
-> 本项目当前以预构建 tarball（`dsh-smart-assistant-0.5.1.tgz`）分发，**尚未发布至公共 npm registry**。除唯一运行时依赖 `yaml` 外零第三方 npm 依赖，领域纯核已自闭打包进 `lib/`。
+> 本项目当前以预构建 tarball（`dsh-smart-assistant-0.5.2.tgz`）分发，**尚未发布至公共 npm registry**。除唯一运行时依赖 `yaml` 外零第三方 npm 依赖，领域纯核已自闭打包进 `lib/`。
 
 ### 获取安装包（从源码导出）
 
-若你手边尚未拿到 `dsh-smart-assistant-0.5.1.tgz`，可先在仓内导出（内部走 `pnpm pack` 改写 `workspace:*` peer 范围，切勿用普通 `npm pack`）：
+若你手边尚未拿到 `dsh-smart-assistant-0.5.2.tgz`，可先在仓内导出（内部走 `pnpm pack` 改写 `workspace:*` peer 范围，切勿用普通 `npm pack`）：
 
 ```sh
 git submodule update --init
 pnpm install
 bash tools/dev/prepare.sh
-pnpm export-dist   # 产出 _dist/dsh-smart-assistant-0.5.1.tgz 与带 SHA256 溯源的 _dist/安装手册.md
+pnpm export-dist   # 产出 _dist/dsh-smart-assistant-0.5.2.tgz 与带 SHA256 溯源的 _dist/安装手册.md
 ```
 
 ### 方式 A：CLI 安装到专用 `assistant` profile（推荐）
 
 ```sh
 dsh --profile assistant --from-default-profile web --dump-config
-dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.5.1.tgz
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.5.2.tgz
 dsh --profile assistant --port 0
 ```
 
@@ -138,7 +138,7 @@ dsh --profile assistant --port 0
 
 ### 方式 B：在 DSH 应用内安装
 
-打开目标 profile 的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin**，填入 `dsh-smart-assistant-0.5.1.tgz` 绝对路径，启用后重启 profile 并硬刷新页面。
+打开目标 profile 的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin**，填入 `dsh-smart-assistant-0.5.2.tgz` 绝对路径，启用后重启 profile 并硬刷新页面。
 
 ### 验证安装
 

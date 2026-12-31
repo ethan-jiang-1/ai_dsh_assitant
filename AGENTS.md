@@ -5,7 +5,7 @@
 
 ## 这是什么 & 3 步开工
 
-`dsh-smart-assistant`（`0.5.1`）是运行在 DSH 上的可配桌面幕僚团插件：零 `@deepseek-ai/*` 依赖纯核住 [`src/core/`](packages/dsh-smart-assistant/src/core/)，极薄适配层拆为通用 `cabinet-host` 与 Web 专有 `cabinet-roster`（保留原生 `ui-sidebar`），默认 4 席蓝图仅住 [`packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)。
+`dsh-smart-assistant`（`0.5.2`）是运行在 DSH 上的可配桌面幕僚团插件：零 `@deepseek-ai/*` 依赖纯核住 [`src/core/`](packages/dsh-smart-assistant/src/core/)，极薄适配层拆为通用 `cabinet-host` 与 Web 专有 `cabinet-roster`（保留原生 `ui-sidebar`），默认 4 席蓝图仅住 [`packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)。
 
 1. **读架构与地图**：[`docs/architecture.md`](docs/architecture.md) · [`docs/README.md`](docs/README.md) · [`GLOSSARY.md`](GLOSSARY.md)
 2. **改代码先认 owner**：[`packages/README.md`](packages/README.md) · [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) · 五份合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md) · [`agent-behavior.md`](docs/contracts/agent-behavior.md)）
