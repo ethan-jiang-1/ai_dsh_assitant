@@ -126,6 +126,15 @@ nav:has(+ div [data-dsha-board]) {
   display: none;
 }
 
+/* D1 pins session-title to the conversation's primary route and the default Cabinet does not
+   expose the per-task plugin settings page. Hide only the shared auxiliary selector inside the
+   Models page (its root div also owns the provider-rows ul), never a task-specific plugin page,
+   the Remote connection QR card (nested in a section), or the plan-review card (keyed div). The
+   setting would otherwise look like it controls conversation titles when it cannot. */
+div:has(> ul):not([data-plan-review-key]) > section[aria-busy][aria-label]:not([data-plugin-models]) {
+  display: none;
+}
+
 [data-turn-tail] [data-clock="end"] > button ~ button {
   display: none;
 }

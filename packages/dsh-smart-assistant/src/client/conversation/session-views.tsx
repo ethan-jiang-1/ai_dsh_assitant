@@ -116,20 +116,37 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const { sessionsById, statusMap, archivedSet } = useNativeBoardContext({ useSessions, useSessionStatus, useWorkspaces })
     const topAnchor = useCompanionTopAnchor(sessionId)
     const [commitments, setCommitments] = useState('')
+    const [commitmentsLoaded, setCommitmentsLoaded] = useState(false)
+    const [commitmentsFailed, setCommitmentsFailed] = useState(false)
+    const [commitmentsErr, setCommitmentsErr] = useState<string>()
+    const commitmentsSeqRef = useRef(0)
     const [busy, lock] = useBusyLock()
     const [err, setErr] = useState<string>()
     const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
     const [showArchivedDelivs, setShowArchivedDelivs] = useState(false)
 
     const refreshCommitments = useCallback((isMounted: () => boolean = () => true): void => {
+      const seq = ++commitmentsSeqRef.current
       void store.readFile('shared/commitments.md').then((r) => {
-        if (isMounted() && typeof r.content === 'string') setCommitments(r.content)
-      }, (e: unknown) => { if (isMounted()) setErr(fmtErr(e, lang)) })
+        if (!isMounted() || seq !== commitmentsSeqRef.current) return
+        setCommitmentsErr(undefined)
+        setCommitmentsFailed(false)
+        setCommitmentsLoaded(true)
+        if (typeof r.content === 'string') setCommitments(r.content)
+      }, (e: unknown) => {
+        if (!isMounted() || seq !== commitmentsSeqRef.current) return
+        setCommitmentsErr(fmtErr(e, lang))
+        setCommitmentsFailed(true)
+        setCommitmentsLoaded(true)
+      })
     }, [lang])
 
     useEffect(() => {
       let off = false
       setErr(undefined)
+      setCommitmentsLoaded(false)
+      setCommitmentsFailed(false)
+      setCommitmentsErr(undefined)
       void store.refresh(true)
       refreshCommitments(() => !off)
       return () => { off = true }
@@ -399,7 +416,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 ? t(`本专项幕僚协作记录（${dispatches.length}）`, `Matter Handoffs (${dispatches.length})`)
                 : t(`幕僚协作记录（${dispatches.length}）`, `Specialist Handoffs (${dispatches.length})`)}
             </strong>,
-            rBtn(t('刷新', 'Refresh'), () => { void store.refresh(); if (isLobbyMain) refreshCommitments() }, { key: 'refresh' }),
+            rBtn(t('刷新', 'Refresh'), () => { void store.refresh(); if (isLobbyMain) refreshCommitments() }, { key: 'refresh', testId: 'dsha-view-refresh' }),
           ]),
           !dispatches.length ? muted(t('当前没有幕僚协同任务；在输入框指定幕僚或交办重点事项时，这里会实时展开跨席协作进度。', 'No specialist handoffs yet.'))
             : stack(dispatches.map((d) => {
@@ -517,17 +534,27 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             ? row(schedules.slice(0, 6).map(s => cabTag(`🕒 ${s.title}${s.scheduledAt ? ` (${fmtScheduleAt(s.scheduledAt)})` : ''}`, '', { key: s.id })))
             : null,
           (isLobbyMain || currentMatter != null || isTopic) ? (
-            <CommitmentLedgerSection
-              markdown={commitments}
-              ctx={ctx}
-              store={store}
-              state={state}
-              lang={lang}
-              maxRows={12}
-              overdueTestId="dsha-view-overdue"
-              onAfterMutate={() => { refreshCommitments(); return store.refresh(true) }}
-              emptyHint={t('暂无待跟踪的承诺事项。', 'No open commitments yet.')}
-            />
+            !commitmentsLoaded ? (
+              <div className={sharedStyles.viewMuted} role="status" data-testid="dsha-view-commitments-loading">
+                {t('正在读取承诺待办…', 'Loading commitments…')}
+              </div>
+            ) : commitmentsFailed ? (
+              <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-view-commitments-error">
+                {commitmentsErr ?? t('承诺待办暂时无法读取，请稍后重试。', 'Commitments could not be loaded; try again later.')}
+              </div>
+            ) : (
+              <CommitmentLedgerSection
+                markdown={commitments}
+                ctx={ctx}
+                store={store}
+                state={state}
+                lang={lang}
+                maxRows={12}
+                overdueTestId="dsha-view-overdue"
+                onAfterMutate={() => { refreshCommitments(); return store.refresh(true) }}
+                emptyHint={t('暂无待跟踪的承诺事项。', 'No open commitments yet.')}
+              />
+            )
           ) : null,
         ) : null}
         <ViewFooter ctx={ctx} sessionId={sessionId} />

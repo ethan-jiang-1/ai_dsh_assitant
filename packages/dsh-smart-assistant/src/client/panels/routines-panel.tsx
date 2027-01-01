@@ -41,6 +41,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     const [advancedOpen, setAdvancedOpen] = useState(false)
     const [commitmentsMd, setCommitmentsMd] = useState('')
     const [commitmentsError, setCommitmentsError] = useState<string>()
+    const [commitmentsLoaded, setCommitmentsLoaded] = useState(false)
     const aliveRef = useRef(true)
     const commitmentsSeqRef = useRef(0)
     const langRef = useRef(lang)
@@ -50,10 +51,12 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
       void store.readFile('shared/commitments.md').then((r) => {
         if (!aliveRef.current || seq !== commitmentsSeqRef.current) return
         setCommitmentsError(undefined)
+        setCommitmentsLoaded(true)
         if (typeof r.content === 'string') setCommitmentsMd(r.content)
       }, (e: unknown) => {
         if (!aliveRef.current || seq !== commitmentsSeqRef.current) return
         setCommitmentsError(fmtErr(e, langRef.current))
+        setCommitmentsLoaded(true)
       })
     }, [])
 
@@ -476,6 +479,10 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-routines-commitments-error">
               <span>{t(`承诺待办读取失败：${commitmentsError}`, `Failed to load commitments: ${commitmentsError}`)}</span>
               {smBtn('outline', t('重试加载', 'Retry'), refreshCommitments, tid('dsha-routines-commitments-retry', { key: 'retry' }))}
+            </div>
+          ) : !commitmentsLoaded ? (
+            <div key="commitments-loading" className={sharedStyles.viewMuted} role="status" data-testid="dsha-routines-commitments-loading">
+              {t('正在读取承诺待办…', 'Loading commitments…')}
             </div>
           ) : (
             <CommitmentLedgerSection

@@ -876,6 +876,8 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'ui-cua',
       'desktop-product-telemetry',
       'product-analytics',
+      'session-log-deepseek',
+      'session-search-sqlite',
       'session-environment',
       'session-log-download',
       'ui-settings-session-log',
@@ -907,7 +909,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'remote-access', 'remote-connection', 'repeat-tool-reminder', 'resources', 'sandbox',
       'sandbox-policy', 'schedule', 'script-realm', 'script-realm-iframe', 'session',
       'session-checkpoint-policy', 'session-controller', 'session-data-persisted',
-      'session-log-deepseek', 'session-persistence-jsonl', 'session-projection',
+      'session-persistence-jsonl', 'session-projection',
       'session-projection-cache', 'session-query-sqlite', 'session-reference', 'session-stats',
       'session-telemetry-otel', 'session-title', 'session-title-llm', 'session-turn-outline',
       'settings', 'settings-controller', 'shared-texture', 'shell-env', 'shortcuts', 'skill',
@@ -938,7 +940,6 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'auxiliary-model-session-title',
       'auxiliary-model-timeline-report',
       'auxiliary-model-translation',
-      'session-search-sqlite',
       'input-trigger',
       'client-commands',
       'ui-code-viewer',
@@ -951,7 +952,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
   it('keeps 0.4 privacy/write defaults off and automatic titles on the primary route in the shipped core patch', () => {
     const rows = loadShippedBundlePatches('core-policy')
     const disabled = new Set(rows.filter(row => row.disabled === true).map(row => String(row.id)))
-    for (const id of ['desktop-product-telemetry', 'product-analytics', 'session-environment']) {
+    for (const id of ['desktop-product-telemetry', 'product-analytics', 'session-log-deepseek', 'session-search-sqlite', 'session-environment']) {
       expect(disabled.has(id), `${id} must be disabled by the shipped core patch`).toBe(true)
     }
     const titleOverrides = rows.filter(row => row.id === 'auxiliary-model-session-title')
@@ -990,14 +991,17 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'ui-skill',
       'ui-sidebar-terminal',
       'ui-open-in-app',
-      'ui-settings-session-log',
-      'session-log-download',
     ]) {
       expect(disabledById.get(restoredId), `${restoredId} should be active after power-user overlay`).toBe(false)
     }
 
+    // Session Log stays off; the overlay must not resurrect a dead switch or download command.
+    for (const blockedId of ['ui-settings-session-log', 'session-log-download']) {
+      expect(disabledById.get(blockedId), `${blockedId} must remain disabled after power-user overlay`).toBe(true)
+    }
+
     // Core security/config red-lines and sidebar guard MUST hold:
-    for (const redlineId of ['permission', 'message-feedback', 'skill-office']) {
+    for (const redlineId of ['permission', 'message-feedback', 'skill-office', 'session-log-deepseek']) {
       expect(disabledById.get(redlineId), `${redlineId} must remain disabled after power-user overlay`).toBe(true)
     }
     expect(disabledById.get('ui-sidebar')).toBe(false)

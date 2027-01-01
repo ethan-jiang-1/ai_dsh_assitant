@@ -27,6 +27,7 @@ import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-
 import { DreamRecoveryTab } from '../../packages/dsh-smart-assistant/src/client/panels/dream-tab'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
+import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
 import { createReaderTabBody, createRightSidebarGuide } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
 
@@ -1237,6 +1238,75 @@ describe('Client risk gates, optimistic concurrency & error-surfacing invariants
       s1: { depthMode: 'quick' },
       s2: { depthMode: 'deep' },
     })
+  })
+
+  it('ProgressView shows a loading state instead of a false empty commitments state', async () => {
+    let resolveCommitments: ((response: Response) => void) | undefined
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.file') && url.includes('commitments.md')) {
+        return await new Promise<Response>((resolve) => { resolveCommitments = resolve })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Progress = createProgressView({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Progress, { sessionId: 's-1' }))
+    await waitFor(() => { expect(view.getByTestId('dsha-view-commitments-loading')).toBeTruthy() })
+    expect(view.container.textContent).not.toContain('暂无待跟踪的承诺事项。')
+    await waitFor(() => { expect(resolveCommitments).toBeTypeOf('function') })
+    resolveCommitments?.(jsonRes({ ok: true, key: 'shared/commitments.md', content: '（当前无记录）\n' }))
+    await waitFor(() => {
+      expect(view.queryByTestId('dsha-view-commitments-loading')).toBeNull()
+      expect(view.container.textContent).toContain('暂无待跟踪的承诺事项。')
+    })
+    view.unmount()
+  })
+
+  it('ProgressView ignores an older commitments failure after a newer success', async () => {
+    const pending: Array<(response: Response) => void> = []
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.file') && url.includes('commitments.md')) {
+        return await new Promise<Response>((resolve) => { pending.push(resolve) })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Progress = createProgressView({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Progress, { sessionId: 's-1' }))
+    await waitFor(() => { expect(pending).toHaveLength(1) })
+    fireEvent.click(view.getByTestId('dsha-view-refresh'))
+    await waitFor(() => { expect(pending).toHaveLength(2) })
+    pending[1]?.(jsonRes({ ok: true, key: 'shared/commitments.md', content: '（当前无记录）\n' }))
+    await waitFor(() => { expect(view.container.textContent).toContain('暂无待跟踪的承诺事项。') })
+    pending[0]?.(jsonRes({ ok: false, error: 'stale failure' }, 403))
+    await waitFor(() => { expect(view.queryByTestId('dsha-view-commitments-error')).toBeNull() })
+    expect(view.container.textContent).toContain('暂无待跟踪的承诺事项。')
+    view.unmount()
+  })
+
+  it('RoutinesPanel shows a loading state instead of a false empty commitments state', async () => {
+    let resolveCommitments: ((response: Response) => void) | undefined
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.state')) return jsonRes(baseState())
+      if (url.startsWith('api/cabinet.file') && url.includes('commitments.md')) {
+        return await new Promise<Response>((resolve) => { resolveCommitments = resolve })
+      }
+      return jsonRes({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createRoutinesPanel({ root: {}, effect: () => () => {} }, store)
+    const view = render(React.createElement(Panel))
+    await waitFor(() => { expect(view.getByTestId('dsha-routines-commitments-loading')).toBeTruthy() })
+    expect(view.container.textContent).not.toContain('暂无待跟踪的承诺事项。')
+    await waitFor(() => { expect(resolveCommitments).toBeTypeOf('function') })
+    resolveCommitments?.(jsonRes({ ok: true, key: 'shared/commitments.md', content: '（当前无记录）\n' }))
+    await waitFor(() => {
+      expect(view.queryByTestId('dsha-routines-commitments-loading')).toBeNull()
+      expect(view.container.textContent).toContain('暂无待跟踪的承诺事项。')
+    })
+    view.unmount()
   })
 
   it('RoutinesPanel surfaces alert error banner with retry when commitments read fails', async () => {

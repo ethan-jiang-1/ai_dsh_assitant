@@ -49,6 +49,7 @@
 | `preset-cordis` | `disabled: true` | 同上（插件开发预设默认禁用） |
 | `preset-chat` | `disabled: true` | 默认隐藏会话预设（自带外网工具）；运行时非 cabinet 显式预设归类 `ephemeral`，不回退成主理人分话题 |
 | `session-query-sqlite` | `openAt: first-search` + `dshCachePath('cabinet', 'session-search.db')` | 翻开 FTS5 派生索引，供 `cabinet-general` 受控 `session_recall` 使用 |
+| `session-search-sqlite` | `disabled: true` | 默认关闭 0.4 的新会话全文索引；原生 WorkspaceBrowser 内容搜索入口被 Action Board 替换，当前 active 组合没有实际 UI 消费者；重新采用原生 Workspace 搜索时再恢复 |
 | `auxiliary-model-session-title` | `config.model: primary` | 保持 0.3 自动标题跟随会话主请求路由；避免 0.4 默认把标题内容交给 DeepSeek Flash 辅助模型，改变提供方/计费。用户可在 profile patch 恢复 `auxiliary`/固定模型 |
 | `tool-skill` | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
 | `tool-fs` | `disabled: false` + `applyPatch: false` | 上移至全局平面（3 档预设去重），使只读席位能通过原生 `tools.restrict()` 隐藏 `write`/`edit` 线缆 Schema 并支持 HMR 复原 |
@@ -72,13 +73,14 @@
 | `ui-settings-subagent` | `disabled: true` | 隐藏子智能体模型选择设置（席位模型由 `cabinet.yaml` 管理）；可由 profile patch 恢复 |
 | `ui-settings-web-search` | `disabled: true` | 隐藏网页搜索提供方设置；可由 profile patch 恢复 |
 | `ui-shortcuts` | `disabled: true` | 隐藏通用设置「快捷键速查」弹窗（避免列出已被拦截的快捷键）；底层分发服务保持启用 |
-| `ui-settings-session-log` | `disabled: true` | 隐藏「上传 Session Log」工程开关；可由 profile patch 恢复 |
-| `session-log-download` | `disabled: true` | 移除 `/export` 下载原始会话日志 ZIP 命令；可由 profile patch 恢复 |
+| `ui-settings-session-log` | `disabled: true` | 隐藏「上传 Session Log」工程开关；底层 `session-log-deepseek` 已默认关闭，恢复上传需显式 profile patch 并承担隐私边界 |
+| `session-log-download` | `disabled: true` | 移除 `/export` 下载原始会话日志 ZIP 命令；上传关闭后该命令不再由 power-user overlay 恢复 |
 | `command-feedback` | `disabled: true` | 移除 `/feedback` 命令；可由 profile patch 恢复 |
 | `message-feedback` | `disabled: true` | 关闭消息赞/踩反馈端点，防止机密/离线会话日志前缀上传外部遥测收集器 |
 | `ui-message-feedback` | `disabled: true` | 隐藏助手回复下方赞/踩图标与外部日志反馈弹窗 |
 | `desktop-product-telemetry` | `disabled: true` | 关闭 0.4 在普通 Web 默认挂载的产品遥测导出；保持 0.3 Web 不自动外发，用户另用 DSH 启动策略选择 |
 | `product-analytics` | `disabled: true` | 关闭 Web 产品分析采集；不读取账号/环境元数据，也不产生新的 Host→分析端点数据流 |
+| `session-log-deepseek` | `disabled: true` | 关闭 0.4 官方 API 请求附带的 `dsh_session_log` 会话日志后缀；这是独立于产品遥测的外发通道，隐私红线，power-user overlay 不恢复；显式 profile patch 才是 opt-in |
 | `ui-agent-team` | `disabled: true` | 隐藏输入栏 `TeamModeToggle`，避免与「事项 + 隔离子代理」心智冲突；可由 profile patch 恢复 |
 | `ui-session-panel` | `disabled: true` | 关闭默认停靠的开发者 Session 活动面板，保持桌面主视图清爽；可由 profile patch 恢复 |
 | `session-environment` | `disabled: true` | 关闭 0.4 把 Workspace 附加文件夹自动注册为全席位可写根的能力；等逐席 `authorizedDirs` 与 external 读写策略设计后再开 |
@@ -94,9 +96,16 @@
 
 > **覆盖语义**：DSH 的裸 `- id:` 对 `config` 是**整块替换**而非深合并；每条带 `config` 的覆盖必须自带上游同名行的全部键，升级 `vendor/dsh` 时同步补齐新增键。
 
+### 默认 Cabinet 与高级模式边界（0.4 后）
+
+- 默认 Cabinet 不采用 0.4 原生 Workspace 的编辑工作区/添加文件夹/会话内容搜索；Action Board 是默认侧栏，`session-environment` 保持关闭。power-user 模式若暴露原生 Workspace 编辑，必须先固化 Workspace ID。
+- 默认 Cabinet 关闭 `session-search-sqlite`；`session_recall` 仍走 `sessionQuery`。只有重新引入真实消费者时才恢复该索引。
+- 默认 Cabinet 关闭 `session-log-deepseek`；`ui-settings-session-log` 与 `session-log-download` 不提供恢复。显式 profile patch 是唯一 opt-in 路径，power-user overlay 不静默恢复。
+- 默认 Cabinet 的 `auxiliary-model-session-title` 固定 `primary`；共享辅助模型区默认隐藏。任务级辅助模型设置只在 power-user/高级配置中开放。
+
 > **红线**：`ui-sidebar` **永不**加入覆盖禁用列表（由 Gate 3 硬守）。
 
 ## 四、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **产品与 UX 决策正本**：[V2 可配桌面幕僚团切代](../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [升级 DSH 0.3.0 架构边界、测试基线与分发版本 0.4.0](../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) · [升级 DSH 0.4.0-rc.2 架构边界、测试基线与分发版本 0.6.0](../../notes/implemented/architecture/2027-01-01-dsh-040-migration-and-boundaries.md) · [Fresh Coding Agent 显性单源图谱与壳核拆层](../../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md) · [桌面记忆体验重构与 DREAM 可恢复跨会话整理](../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md) · [幕僚能力增长与「对话即养成」（A+ 极薄双轨 · DSH-Native）](../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md) · [前台唯一私人主理人与非阻塞回流](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [面向普通用户的桌面 UX 与薄壳行动看板](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) · [明/暗双态主题与原生 Routines / Goal](../../notes/implemented/feature/2026-11-29-grokbot-ux-and-native-routines.md) · [多事项隔离专事与原生子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [静默运行铁律：不把自找的授权弹窗丢给用户](../../notes/implemented/feature/2026-12-17-quiet-runtime-no-self-inflicted-approval.md)
+- **产品与 UX 决策正本**：[V2 可配桌面幕僚团切代](../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [升级 DSH 0.3.0 架构边界、测试基线与分发版本 0.4.0](../../notes/implemented/architecture/2026-12-15-dsh-030-migration-and-boundaries.md) · [升级 DSH 0.4.0-rc.2 架构边界、测试基线与分发版本 0.6.0](../../notes/implemented/architecture/2027-01-01-dsh-040-migration-and-boundaries.md) · [默认 Cabinet 与 power-user 的 0.4 边界](../../notes/implemented/architecture/2027-01-01-cabinet-040-default-boundaries.md) · [Fresh Coding Agent 显性单源图谱与壳核拆层](../../notes/implemented/architecture/2026-12-13-customization-legibility-and-shell-split.md) · [桌面记忆体验重构与 DREAM 可恢复跨会话整理](../../notes/implemented/feature/2026-12-15-memory-experience-and-dream-consolidation.md) · [幕僚能力增长与「对话即养成」（A+ 极薄双轨 · DSH-Native）](../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md) · [前台唯一私人主理人与非阻塞回流](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [面向普通用户的桌面 UX 与薄壳行动看板](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) · [明/暗双态主题与原生 Routines / Goal](../../notes/implemented/feature/2026-11-29-grokbot-ux-and-native-routines.md) · [多事项隔离专事与原生子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [静默运行铁律：不把自找的授权弹窗丢给用户](../../notes/implemented/feature/2026-12-17-quiet-runtime-no-self-inflicted-approval.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 外置服务 / 工单派活 / 自绘外壳](../../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [同屏双聊天框右抽屉与脱离 DSH 原生的自造 UI 壳](../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md) · [Computer Use 不是幕僚台能力](../../notes/rejected/feature/2026-12-11-computer-use-not-a-cabinet-capability.md)

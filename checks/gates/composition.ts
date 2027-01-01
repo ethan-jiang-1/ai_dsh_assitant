@@ -158,6 +158,7 @@ export const CORE_SECURITY_REDLINE_OVERRIDE_IDS: readonly string[] = [
   'ui-cua',
   'desktop-product-telemetry',
   'product-analytics',
+  'session-log-deepseek',
   'session-environment',
   'action-cards',
   'client-ui-action-cards',

@@ -20,9 +20,9 @@ Status: implemented
 
 - `MessageSourceMap` 的 cabinet 条目改在 `@deepseek-ai/dsh-llm/types` 声明，保留根模块的 `createUserMessage`/`ContextFormed` 值导入；`tsconfig.base.json` 增加指向 `vendor/dsh/packages/llm/llm/src/types.ts` 的精确映射。Gate 6 的 `importResolutionProblems` 因此接受 `.ts`/`.tsx` 文件目标，同时仍要求映射目标存在且拒绝未使用的映射。Gate 1–4 的文件体积按 [`docs/policy.md`](../../../docs/policy.md) 冻结，Gate 2 未增加 root 模块名的源码检查；该风险由 typecheck、显式导入路径与代码复核守住。
 - 客户端 `remote.userQuestions` 关联服务键迁移为 `remote:userQuestions`，属性读取 `ctx.remote.userQuestions` 保持不变；可选服务桥、`OptionalServiceMap`、消费点与测试 double 全链同步，闭集扫描正则可识别冒号键。0.4 的静默归一化不再是运行依赖。
-- `session_recall` 继续使用 `ctx.sessionQuery` 的 `searchSessions/listSessions/filterEvents/readTitleSnapshots` 与 `session-query-sqlite` 的 `openAt: first-search` 覆盖；新 `ctx.sessionSearch` 的结果形状不含本仓需要的会话 `header` 与 `bestMatch`，不替换带污点/密级/归档分类的召回路径。新 `session-search-sqlite` 是并行的本地索引，保持启用。
+- `session_recall` 继续使用 `ctx.sessionQuery` 的 `searchSessions/listSessions/filterEvents/readTitleSnapshots` 与 `session-query-sqlite` 的 `openAt: first-search` 覆盖；新 `ctx.sessionSearch` 的结果形状不含本仓需要的会话 `header` 与 `bestMatch`，不替换带污点/密级/归档分类的召回路径。新 `session-search-sqlite` 是并行的本地索引；后续默认边界决定已将其默认关闭（见 [默认 Cabinet 与 power-user 的 0.4 边界](2027-01-01-cabinet-040-default-boundaries.md)）。
 - 组合中删除已无对应插件的 `workflowEngine` 隔离与 headless `tool-workflow` 行；`HEADLESS_CODING_ROWS`、headless guard 包名、闭集期望、v2-bundle 测试、安装手册模板与测试 SSOT 同步。`tool-policy` 对 `workflow`/`run_workflow` 的 deny 仍保留为未知来源工具的防御，`src/host/routes/workflow-routes.ts` 仍是 Cabinet 自有路由。
-- 生产代码只用 Workspace 的 `id`、`defaultEnvironmentId` 经环境读取主目录、`workspaceId` 建会话与既有归档集合；3 个测试夹具的 `w.path` 断言改为 `resolveByPath` 或 `environments.mainDirectory`。真实组合闭集新增审阅 0.4 的 `auxiliary-model*`、`session-search-sqlite`、`input-trigger`、`client-commands`、`ui-code-viewer` 等活跃行。CUA 两行、`ui-session-panel` 与既有三档隔离红线保持不变。
+- 生产代码只用 Workspace 的 `id`、`defaultEnvironmentId` 经环境读取主目录、`workspaceId` 建会话与既有归档集合；3 个测试夹具的 `w.path` 断言改为 `resolveByPath` 或 `environments.mainDirectory`。真实组合闭集新增审阅 0.4 的 `auxiliary-model*`、`input-trigger`、`client-commands`、`ui-code-viewer` 等活跃行；`session-search-sqlite` 经后续决定默认关闭。CUA 两行、`ui-session-panel` 与既有三档隔离红线保持不变。
 
 ### 0.4 新默认的显式取舍
 
@@ -30,6 +30,7 @@ Status: implemented
 - **Web 产品遥测**：`product-analytics` 与 `desktop-product-telemetry` 在 `cabinet-core.patch.yml` 中 `disabled: true`，保持 0.3 Web 不默认外发产品分析/遥测的姿态。`bootstrap.mjs` 启动路径仍设 `DSH_TELEMETRY_DISABLED=1`。
 - **多文件夹自动写根**：`session-environment` 在 `cabinet-core.patch.yml` 中 `disabled: true`。否则主人给 Workspace 加一个文件夹，0.4 会把它注册为所有席位（含 general/sealed）的沙箱可写根并写进模型上下文，超出本包按会话 cwd/desk/逐席 `authorizedDirs` 授权的合同；`cabinet-external` 的强白名单还会出现“上下文可见、工具硬拒”的不一致。多文件夹能力留待按逐席授权与 external 读写策略设计后再评估。
 - 上述三行是主人明确选择的“保持 0.3 默认”，以 profile patch 可以显式改写；D2/D3 同时纳入 `CORE_SECURITY_REDLINE_OVERRIDE_IDS`，power-user overlay 不能静默恢复。`session-environment` 关闭后旧会话中的 `environment/change` 事件只是 inert，不做数据迁移。
+- **后续默认边界**：主人已确认默认 Cabinet 保持安静、隐私优先、行动看板中心；`session-search-sqlite` 与 `session-log-deepseek` 默认关闭，共享辅助模型区默认隐藏，0.4 原生 Workspace 新 UI 默认不采用。详见 [默认 Cabinet 与 power-user 的 0.4 边界](2027-01-01-cabinet-040-default-boundaries.md)。
 - **Workspace 主目录编辑限制**：0.4 的 `workspaceRegistry.create(path)` 只在默认环境主目录等于 path 时复用 Workspace。本包仍按 deskDir 取/建「私人幕僚台」；原生编辑若把主目录改走，下一次本包调用会新建同名 Workspace 以保证新会话落在 desk，旧会话与文件不丢但分组可能分裂。本轮不把 workspace id 固化进用户清单，以保运行优先并避免用户数据迁移。
 
 ### 版本、文档与验证
@@ -44,7 +45,7 @@ Status: implemented
 - **把 `session_recall` 迁到 `ctx.sessionSearch`**：新服务面向侧栏与实验搜索工具，结果缺少本仓按会话分类与污点传播所需的 `header`/`bestMatch`；迁移会迫使重新读会话并重写安全分支，收益与风险不匹配。
 - **接受 0.4 的标题/遥测/多目录默认并仅写文档**：自动标题会在用户不知情时把内容交给另一提供方；Web 遥测在普通 `dsh web` 下默认开启；多目录写根绕过逐席授权模型。三项都直接触碰本包“默认保持 0.3 行为/安全姿态”的边界，主人明确选择保持默认，因此用显式覆盖落地；用户仍可自行改 profile。
 - **删除 `@earendil-works/pi-ai` override、完全跟随上游**：本仓根 lockfile 与上游锁不同，实测即时解析会取 1.12.0 并令 1.11.0 补丁 unused；保留精确 1.11.0 固定值是本仓唯一能确定性复现上游依赖图的做法。
-- **关闭新的 `session-search-sqlite`**：它只是本地派生搜索副本，不引入外发路径；关闭只会让原生侧栏内容搜索退化，不解决本轮的隔离/隐私边界问题，故保留。Cabinet 自己的 `session-query-sqlite` 也不因上游指南的措辞误删。
+- **保留新的 `session-search-sqlite`**：迁移初期保留为本地派生索引；后续默认边界决定改为关闭，因为默认 Cabinet 没有实际 UI 消费者，重新启用必须同时引入真实消费者。Cabinet 自己的 `session-query-sqlite` 仍保留，不因上游指南的措辞误删。
 - **为 Gate 2 增加 `declare module '@deepseek-ai/dsh-llm'` 的源码负例**：该文件属于冻结的 Gate 1–4 体积，新增检查需要增加行数并越过既定棘轮；本轮不扩大门禁表面，等专门的过程评审再决定是否登记新门禁，不以临时加行绕过保护地板。
 - **本轮固化 Cabinet Workspace id**：需要在 `cabinet.yaml`/安装时持久化新字段并处理用户已有数据的回填与陈旧 id；升级卡的首要目标是恢复可运行，不把新字段迁移混入，先把原生日志行为与分裂风险记录为限制。
 - **继续保留 workflow 死覆盖或随包用旧包名**：0.4 已删除对应插件，保留只会让 Loader 警告、闭集测试和安装手册说明失真；防御性工具策略保留名称 deny，组合层不保留不存在的行。
@@ -56,7 +57,7 @@ Status: implemented
 - D1/D2/D3 使标题主路由、Web 产品遥测与 Workspace 附加目录写面回到 0.3 默认；用户自行改写时需理解其数据/能力后果。D3 关闭避免新写 `environment/change`，但 Workspace/Schedule v3 仍使升级后回滚需要宿主存储备份。
 - Workspace 主目录被原生编辑改写时可能产生第二个同名 Workspace；这是 0.4 原生编辑面与本包按路径取 Workspace 的已知交互，不是数据丢失，但需要后续 owner 决定是否持久化 id 或在 UI/合同中约束。
 - `prompt_sha` 的刷新来自一次真实 live 三例抽样，不构成对全部 56 例 L4 行为的重新认证；完整 live 评测仍按 `checks/eval/README.md` 的证据规则执行。`code_sha` 的旧指针保持诚实，不把局部抽样写成全量 pin。
-- 上游 `session-search-sqlite`、`auxiliary-model` 等新行仍在活跃闭集中；每次上游升级仍需运行闭集雷达核对，并重点验证 `openAt` 召回、Workspace v3、headless 新 base 行以及原生 UI 的 DOM/布局。
+- 上游 `auxiliary-model` 等新行仍在活跃闭集中；`session-search-sqlite` 已由默认边界决定关闭。每次上游升级仍需运行闭集雷达核对，并重点验证 `openAt` 召回、Workspace v3、headless 新 base 行以及原生 UI 的 DOM/布局。
 
 ## Verification
 

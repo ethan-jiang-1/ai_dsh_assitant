@@ -5,10 +5,10 @@
 #   and Web-only `cabinet-roster` (disabled in `packages/dsh-smart-assistant/headless.patch.yml`).
 # - Three physically isolated capability tiers (`cabinet-general`, `cabinet-external`, `cabinet-sealed`)
 #   using ONLY packages inside DSH base/web-app release closure (zero experimental hard dependencies).
-# - Core product overrides AND security/config red-line overrides (`permission`,
-#   `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `product-analytics`,
-#   `desktop-product-telemetry`, `session-environment`) that MUST remain locked even when developer UI overlays
-#   (`tools/dev/overlays/power-user.overlay.yml`) re-enable native UI chrome from `executive-shell.patch.yml`.
+# - Core product overrides AND security/config/privacy red-line overrides that MUST remain locked even when
+#   developer UI overlays (`tools/dev/overlays/power-user.overlay.yml`) re-enable native UI chrome from
+#   `executive-shell.patch.yml`; the authoritative red-line list is `CORE_SECURITY_REDLINE_OVERRIDE_IDS`
+#   (Gate 8) plus `docs/contracts/product.md`.
 # - Native `ui-sidebar` and `ui-workspace` stay ENABLED; never disable `ui-sidebar`.
 # - Every bare vendor override below is registered in `docs/contracts/product.md`.
 
@@ -297,6 +297,13 @@
       process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').dshCachePath('cabinet', 'session-search.db')
     openAt: first-search
 
+# [COST/PRIVACY] DSH 0.4's session full-text index is consumed by the native WorkspaceBrowser
+# content search. The default Cabinet replaces that browser with the Action Board and keeps
+# session_recall on sessionQuery; with no active UI consumer, do not build a background copy of
+# session text (including thinking) by default. Re-enable only together with a real consumer.
+- id: session-search-sqlite
+  disabled: true
+
 # DSH 0.4 routes automatic titles through this preference row (default: shared auxiliary model).
 # Cabinet 0.3 used the Session's logged primary route; keep that route and billing boundary.
 - id: auxiliary-model-session-title
@@ -363,6 +370,12 @@
   disabled: true
 
 - id: product-analytics
+  disabled: true
+
+# [SECURITY/PRIVACY RED-LINE] session-log-deepseek appends canonical session logs to eligible
+# official API requests. Cabinet hides the only user switch, so keep the channel off by default;
+# the power-user overlay must not silently restore it. An explicit profile patch is the opt-in path.
+- id: session-log-deepseek
   disabled: true
 
 # [SECURITY/CONFIG RED-LINE] DSH 0.4 would register every extra Workspace folder as a writable

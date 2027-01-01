@@ -54,6 +54,9 @@ dsh --profile assistant --dump-config
 
 - **自动标题走主模型**：`auxiliary-model-session-title` 设为 `model: primary`，不把自动标题内容交给与主会话不同的 DeepSeek Flash 辅助模型；显式改名不受影响，用户可在 profile patch 改回。
 - **关闭 Web 产品遥测**：`product-analytics` 与 `desktop-product-telemetry` 在随包补丁中禁用，保持 0.3 Web 的默认不外发姿态；`bootstrap.mjs` 启动路径仍设 `DSH_TELEMETRY_DISABLED=1`。
+- **关闭 Session Log 上传**：`session-log-deepseek` 在随包补丁中禁用，官方模型 API 请求默认不附带 `dsh_session_log`；它与产品遥测是两条独立通道。`ui-settings-session-log` 与 `session-log-download` 保持隐藏，power-user overlay 不恢复；只有显式 profile patch 才能 opt-in。
+- **关闭会话全文索引**：`session-search-sqlite` 在随包补丁中禁用；默认 Cabinet 用 Action Board 替换原生 Workspace 内容搜索，`session_recall` 仍使用受控 `sessionQuery`。重新启用需同时引入真实消费者。
+- **隐藏共享辅助模型区**：D1 固定会话标题走主路由，默认设置页不再展示共享“辅助模型”选择器；任务级模型设置只保留在 power-user/高级配置中。
 - **关闭 `session-environment`**：Workspace 环境附加文件夹不会自动成为所有席位的沙箱可写根或模型上下文；插件仍按会话 cwd、desk 与逐席 `authorizedDirs` 工作。确需多文件夹能力时，先用 profile patch 评估逐席授权与 `cabinet-external` 读/写边界。
 
 ## 升级

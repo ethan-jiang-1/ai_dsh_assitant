@@ -61,7 +61,7 @@ describe('Round-1 S9 gate regressions', () => {
     for (const id of [
       'action-cards', 'client-ui-action-cards', 'creation-recommendations',
       'client-ui-creation-recommendations', 'plugin-recommendations', 'client-ui-plugin-recommendations',
-      'desktop-product-telemetry', 'product-analytics', 'session-environment',
+      'desktop-product-telemetry', 'product-analytics', 'session-log-deepseek', 'session-environment',
     ]) {
       expect(CORE_SECURITY_REDLINE_OVERRIDE_IDS).toContain(id)
     }

@@ -87,7 +87,7 @@
 - `package.json` `dsh.bundle.patch` 有序序列：`patches/cabinet-core.patch.yml` → `patches/executive-shell.patch.yml`
 - `patches/cabinet-core.patch.yml` 插入节点（`- insert:`）：`cabinet-host`, `cabinet-roster`, `time-context`, `preset-cabinet-general`, `preset-cabinet-external`, `preset-cabinet-sealed`
 - `headless.patch.yml` 禁用节点（13）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-subagent-control`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`, `tool-plugin-manager`
-- 14 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `desktop-product-telemetry`, `product-analytics`, `session-environment`, `action-cards`, `client-ui-action-cards`, `creation-recommendations`, `client-ui-creation-recommendations`, `plugin-recommendations`, `client-ui-plugin-recommendations`（外加 Gate 3 保护的 `ui-sidebar`）。
+- 15 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `desktop-product-telemetry`, `product-analytics`, `session-log-deepseek`, `session-environment`, `action-cards`, `client-ui-action-cards`, `creation-recommendations`, `client-ui-creation-recommendations`, `plugin-recommendations`, `client-ui-plugin-recommendations`（外加 Gate 3 保护的 `ui-sidebar`）。
 
 | Vendor 行 ID | 归属 Patch 层 | `power-user.overlay.yml` | 覆写动作 | 理由（同步自 `docs/contracts/product.md`） |
 |---|---|---|---|---|
@@ -97,6 +97,7 @@
 | `preset-cordis` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（插件开发预设默认禁用） |
 | `preset-chat` | `cabinet-core` | *(unchanged)* | `disabled: true` | 默认隐藏会话预设（自带外网工具）；运行时非 cabinet 显式预设归类 `ephemeral`，不回退成主理人分话题 |
 | `session-query-sqlite` | `cabinet-core` | *(unchanged)* | `openAt: first-search` + `dshCachePath('cabinet', 'session-search.db')` | 翻开 FTS5 派生索引，供 `cabinet-general` 受控 `session_recall` 使用 |
+| `session-search-sqlite` | `cabinet-core` | *(unchanged)* | `disabled: true` | 默认关闭 0.4 的新会话全文索引；原生 WorkspaceBrowser 内容搜索入口被 Action Board 替换，当前 active 组合没有实际 UI 消费者；重新采用原生 Workspace 搜索时再恢复 |
 | `auxiliary-model-session-title` | `cabinet-core` | *(unchanged)* | `config.model: primary` | 保持 0.3 自动标题跟随会话主请求路由；避免 0.4 默认把标题内容交给 DeepSeek Flash 辅助模型，改变提供方/计费。用户可在 profile patch 恢复 `auxiliary`/固定模型 |
 | `tool-skill` | `cabinet-core` | *(unchanged)* | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
 | `tool-fs` | `cabinet-core` | *(unchanged)* | `disabled: false` + `applyPatch: false` | 上移至全局平面（3 档预设去重），使只读席位能通过原生 `tools.restrict()` 隐藏 `write`/`edit` 线缆 Schema 并支持 HMR 复原 |
@@ -110,6 +111,7 @@
 | `ui-cua` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 隐藏 CUA 的 UI 入口；开发者不得在 overlay 恢复 |
 | `desktop-product-telemetry` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 0.4 在普通 Web 默认挂载的产品遥测导出；保持 0.3 Web 不自动外发，用户另用 DSH 启动策略选择 |
 | `product-analytics` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 Web 产品分析采集；不读取账号/环境元数据，也不产生新的 Host→分析端点数据流 |
+| `session-log-deepseek` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 0.4 官方 API 请求附带的 `dsh_session_log` 会话日志后缀；这是独立于产品遥测的外发通道，隐私红线，power-user overlay 不恢复；显式 profile patch 才是 opt-in |
 | `session-environment` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 0.4 把 Workspace 附加文件夹自动注册为全席位可写根的能力；等逐席 `authorizedDirs` 与 external 读写策略设计后再开 |
 | `action-cards` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭回答下方推荐引擎，避免向桌面顾问用户推销「造页/造工具」并绕过席位技能围栏 |
 | `client-ui-action-cards` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上（浏览器半区） |
@@ -133,8 +135,8 @@
 | `ui-settings-subagent` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏子智能体模型选择设置（席位模型由 `cabinet.yaml` 管理）；可由 profile patch 恢复 |
 | `ui-settings-web-search` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏网页搜索提供方设置；可由 profile patch 恢复 |
 | `ui-shortcuts` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏通用设置「快捷键速查」弹窗（避免列出已被拦截的快捷键）；底层分发服务保持启用 |
-| `ui-settings-session-log` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏「上传 Session Log」工程开关；可由 profile patch 恢复 |
-| `session-log-download` | `executive-shell` | `disabled: false` | `disabled: true` | 移除 `/export` 下载原始会话日志 ZIP 命令；可由 profile patch 恢复 |
+| `ui-settings-session-log` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏「上传 Session Log」工程开关；底层 `session-log-deepseek` 已默认关闭，恢复上传需显式 profile patch 并承担隐私边界 |
+| `session-log-download` | `executive-shell` | *(unchanged)* | `disabled: true` | 移除 `/export` 下载原始会话日志 ZIP 命令；上传关闭后该命令不再由 power-user overlay 恢复 |
 | `command-feedback` | `executive-shell` | *(unchanged)* | `disabled: true` | 移除 `/feedback` 命令；可由 profile patch 恢复 |
 | `ui-message-feedback` | `executive-shell` | *(unchanged)* | `disabled: true` | 隐藏助手回复下方赞/踩图标与外部日志反馈弹窗 |
 | `ui-agent-team` | `executive-shell` | `disabled: false` | `disabled: true` | 隐藏输入栏 `TeamModeToggle`，避免与「事项 + 隔离子代理」心智冲突；可由 profile patch 恢复 |
@@ -154,7 +156,7 @@
 | `conversation.input.dock` | `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:356`, `packages/dsh-smart-assistant/src/client/conversation/ambient-dock.tsx:357` |
 | `conversation.session.header.actions` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:1025` |
 | `conversation.session.header.utilities` | `packages/dsh-smart-assistant/src/client/conversation/sidebar-slots.tsx:1026` |
-| `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:541`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:542` |
+| `conversation.view` | `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:568`, `packages/dsh-smart-assistant/src/client/conversation/session-views.tsx:569` |
 | `deliverables.file.actions` | `packages/dsh-smart-assistant/src/client/conversation/growth-slots.tsx:301` |
 | `main` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:174`, `packages/dsh-smart-assistant/src/client/contract/cards.tsx:561` |
 | `settings.general.group.display.item` | `packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx:175` |

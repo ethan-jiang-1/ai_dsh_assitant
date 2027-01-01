@@ -785,7 +785,7 @@ try {
     // BUG-447: DSH 0.2.2 slash menu renders command names without a leading \`/\` (e.g. "权限 permission ...");
     // match both leading-slash and bare command tokens so leaked commands can never false-green.
     const bad = items.filter(t => /(?:^|[\\s/])(goal|compact|permission|export|cabinet-diagnostics|feedback|skill)\\b|切换权限预设/i.test(t))
-    return { ok: bad.length === 0, count: items.length, bad }
+    return { ok: bad.length === 0 && items.length > 0, count: items.length, bad }
   })()`)
   await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
@@ -1004,9 +1004,11 @@ try {
       // BUG-151: overdue commitment restate moved to Routines closes inline editor, persists to disk, and Undo reverts disk.
       const restateRes = asRecord(await browser.evaluate(`(async () => {
         ${PAGE_WAIT_HELPERS}
+        // The commitments section is loaded asynchronously; wait for its real row instead of
+        // racing the initial render (which now shows a loading state, not a false empty).
         const btn = await waitUntil(
           () => document.querySelector('[data-testid="dsha-overdue-restate-${DIRTY_SEED_IDS.overdueCommitId}"]'),
-          4000,
+          10_000,
         )
         if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'restate button missing' }
         btn.click()
@@ -1216,13 +1218,57 @@ try {
     const devHidden = devSwitch === null || !visible(devSwitch)
     const navLabels = [...dialog.querySelectorAll('nav button')].filter(visible).map(b => (b.textContent || '').trim())
     const devTabs = navLabels.filter(t => /内置插件|Agent 预设|快捷键|Shell|Web 搜索|Subagent|Plugins|Shortcuts|Web Search/i.test(t))
+    let models = { auxPresent: false, auxVisible: null, providerVisible: false, reason: 'models tab missing' }
+    const modelsTab = [...dialog.querySelectorAll('nav button')].filter(visible).find(b => /^(模型|Models)$/i.test((b.textContent || '').trim()))
+    if (modelsTab instanceof HTMLElement) {
+      modelsTab.click()
+      const loaded = await waitUntil(() => /DeepSeek API|添加模型提供商|Add model provider/.test(dialog.innerText || ''), 4000)
+      if (loaded) {
+        const auxSections = [...dialog.querySelectorAll('section[aria-busy][aria-label]:not([data-plugin-models])')]
+        const auxPresent = auxSections.length > 0
+        const auxVisible = auxSections.some(visible)
+        const providerVisible = [...dialog.querySelectorAll('button')].filter(visible).some(b => /添加模型提供商|Add model provider/i.test(b.textContent || ''))
+          || /DeepSeek API/.test(dialog.innerText || '')
+        models = { auxPresent, auxVisible, providerVisible }
+      } else {
+        models = { auxPresent: false, auxVisible: null, providerVisible: false, reason: 'models page did not load' }
+      }
+    }
+    let remote = { sectionVisible: false, qrPresent: false, qrVisible: true, reason: 'remote tab missing' }
+    const remoteTab = [...dialog.querySelectorAll('nav button')].filter(visible).find(b => /^(远程连接|Remote connection)$/i.test((b.textContent || '').trim()))
+    if (remoteTab instanceof HTMLElement) {
+      remoteTab.click()
+      const remoteSection = await waitUntil(() =>
+        [...dialog.querySelectorAll('section[aria-label]')].find(el =>
+          /^(远程连接|Remote connection)$/i.test(el.getAttribute('aria-label') || '') && visible(el)) ?? null, 4000)
+      if (remoteSection !== null) {
+        const qrSections = [...dialog.querySelectorAll('section[aria-label="二维码登录"], section[aria-label="QR code login"]')]
+        const qrPresent = qrSections.length > 0
+        const qrVisible = !qrPresent || qrSections.some(visible)
+        remote = { sectionVisible: true, qrPresent, qrVisible }
+      } else {
+        remote = { sectionVisible: false, qrPresent: false, qrVisible: true, reason: 'remote section did not render' }
+      }
+    }
     const closeBtn = [...dialog.querySelectorAll('button')].find(b => /^(关闭|Close)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()))
     if (closeBtn instanceof HTMLElement) closeBtn.click()
     else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await waitUntil(() => !document.querySelector('[data-shortcut-modal="settings"]'), 2000)
-    return { ok: actHidden && devHidden && navLabels.length > 0 && devTabs.length === 0, actHidden, devHidden, navLabels, devTabs }
+    return { ok: actHidden && devHidden && navLabels.length > 0 && devTabs.length === 0, actHidden, devHidden, navLabels, devTabs, models, remote }
   })()`)) ?? { ok: false }
   record(settingsStep, { name: 'v55-settings-two-pane-purified', ...settingsCheck })
+  const modelsCheck = asRecord(settingsCheck.models) ?? {}
+  record(settingsStep, {
+    name: 'v55-settings-models-aux-hidden',
+    ok: modelsCheck.auxPresent === true && modelsCheck.auxVisible === false && modelsCheck.providerVisible === true,
+    ...modelsCheck,
+  })
+  const remoteCheck = asRecord(settingsCheck.remote) ?? {}
+  record(settingsStep, {
+    name: 'v55-settings-remote-section-visible',
+    ok: remoteCheck.sectionVisible === true && remoteCheck.qrVisible !== false,
+    ...remoteCheck,
+  })
   closeStep(settingsStep)
 
   // The blank-specialist first screen is data-dependent: walk the seat buttons until one lands on a
