@@ -15,6 +15,7 @@
       "deprecatedSuppressionProblems",
       "dshCrossVersionGuardrailProblems",
       "failOpenCollapseRatchetProblems",
+      "failOpenExemptionAllowlistProblems",
       "functionPluginExportShapeProblems",
       "hostFsGatewayProblems",
       "pluginEntryExtraExportProblems",

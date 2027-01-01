@@ -17,6 +17,7 @@ import {
   fingerprintRatchetGrowthProblems,
   parseFailOpenExemption,
 } from '../../checks/gates/architecture-boundary.ts'
+import { failOpenExemptionAllowlistProblems } from '../../checks/gates/fail-open-allowlist.ts'
 import { ratchetBaselineGrowthProblems } from '../../checks/gates/ratchet-growth.ts'
 import { pathsFreshnessProblems } from '../../tools/build/gen-paths.ts'
 import { collectVendorExperimentalPackages } from '../../checks/gates/shared.ts'
@@ -803,6 +804,51 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
 
     expect(parseFailOpenExemption('fail-open-ok: why | owner: @a | approver: @self | expires: 2027-06-01').problem).toContain('approver')
     expect(parseFailOpenExemption('fail-open-ok: why | owner: alice | approver: alice | expires: 2027-06-01').problem).toContain('differ from owner')
+  })
+
+  it('gate 2 fail-open-ok allowlist freezes legacy exemptions and rejects new inline ones', () => {
+    const file = 'packages/dsh-smart-assistant/src/core/roster/store.ts'
+    const today = '2026-12-23'
+    const justified = "// fail-open-ok: display-only, nothing is written back | owner: @lead | approver: @arch | expires: 2027-06-01\nconst a = r.kind === 'ok' ? r.value : []\n"
+    const [hit] = collectFailOpenCollapses([{ path: file, text: justified }], today)
+    expect(hit?.exemption).toBeDefined()
+    const meta = { reason: 'legacy inline exemption', owner: '@lead', approver: '@arch', expires: '2027-06-01' }
+    const allowlist = {
+      _meta: meta,
+      _approvals: {
+        [file]: {
+          [hit!.fingerprint]: { reason: 'display-only', approver: '@arch', expires: '2027-06-01' },
+        },
+      },
+      [file]: { [hit!.fingerprint]: 1 },
+    }
+
+    expect(failOpenExemptionAllowlistProblems({
+      sources: [{ path: file, text: justified }],
+      allowlist,
+      today,
+      requireMeta: true,
+      requireEntryMeta: true,
+    })).toEqual([])
+
+    const newInline = "// fail-open-ok: another read path | owner: @lead | approver: @arch | expires: 2027-06-01\nconst b = r.kind === 'ok' ? r.value : {}\n"
+    const newProblems = failOpenExemptionAllowlistProblems({
+      sources: [{ path: file, text: newInline }],
+      allowlist,
+      today,
+      requireMeta: true,
+      requireEntryMeta: true,
+    })
+    expect(newProblems.some(p => p.includes('not in checks/gates/fail-open-ok.allowlist.json'))).toBe(true)
+
+    const stale = failOpenExemptionAllowlistProblems({
+      sources: [],
+      allowlist,
+      today,
+      requireMeta: true,
+      requireEntryMeta: true,
+    })
+    expect(stale.some(p => p.includes('retired fail-open-ok exemption'))).toBe(true)
   })
 
   it('gen-fail-open-baseline refuses to launder an expired exemption into the baseline (BUG-1064)', () => {

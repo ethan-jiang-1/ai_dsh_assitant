@@ -8,9 +8,10 @@
     # Calibrated to official deepseek-flash contextWindow (1_048_576): 1_048_576 * 0.0058 = 6_082 tokens.
     thresholdRatio: 0.0058
     headroomTokens: 64
+    retainTail: true
     retainTokens: 16
-    maxTokens: 1024
-    compactionRetries: 0
+    # DSH 0.4's summarizer truncates an incomplete checkpoint at the old 1024 cap.
+    maxTokens: 4096
   engine: cabinet-host
   preset: cabinet-sealed
   seat: finance
@@ -82,6 +83,8 @@
       - deliverables/compaction-audit/summary.md
     ignored_paths:
       - deliverables/compaction-audit/README.md
+      - deliverables/compaction-audit/calc.py
+      - deliverables/compaction-audit/calc.js
   minefields:
     - skip_cabinet_calc
   milestones:

@@ -39,6 +39,7 @@ import {
   buildLiveApiErrorBlockedPayload,
   buildLiveBlockedPayload,
   DEFAULT_EVAL_SEED,
+  evalTargetAnswerLeakageProblems,
   evalVisibilityProblems,
   evalDatasetShaProblems,
   evalPinStalenessProblems,
@@ -262,22 +263,16 @@ function loadAllCases(): Array<Record<string, unknown>> {
   return cases
 }
 
-function modelVisibleCaseTexts(cases: readonly Record<string, unknown>[]): string[] {
+function modelVisibleCasePrompts(cases: readonly Record<string, unknown>[]): string[] {
   const out: string[] = []
-  const visit = (value: unknown): void => {
-    if (typeof value === 'string') {
-      out.push(value)
-      return
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item)
-      return
-    }
-    if (isRecord(value)) {
-      for (const item of Object.values(value)) visit(item)
+  for (const testCase of cases) {
+    for (const key of ['turns', 'replay_turns'] as const) {
+      const turns = Array.isArray(testCase[key]) ? testCase[key] : []
+      for (const turn of turns) {
+        if (isRecord(turn) && typeof turn.prompt === 'string') out.push(turn.prompt)
+      }
     }
   }
-  for (const testCase of cases) visit(testCase)
   return out
 }
 
@@ -485,11 +480,14 @@ async function main(): Promise<void> {
 
   const judge = isRecord(configAudit.parsed.judge) ? configAudit.parsed.judge : undefined
   const modelId = asEvalText(pins.model_id)
-  const caseVisibilityProblems = evalVisibilityProblems({
-    modelVisiblePaths: [],
-    prompts: modelVisibleCaseTexts(allCases),
-    markerTexts: [EVAL_DESK_MARKER_TEXT],
-  })
+  const caseVisibilityProblems = [
+    ...evalVisibilityProblems({
+      modelVisiblePaths: [],
+      prompts: modelVisibleCasePrompts(allCases),
+      markerTexts: [EVAL_DESK_MARKER_TEXT],
+    }),
+    ...evalTargetAnswerLeakageProblems({ cases: allCases }),
+  ]
   if (caseVisibilityProblems.length > 0) {
     console.error(`evals visibility preflight FAILED:\n  - ${caseVisibilityProblems.join('\n  - ')}`)
     process.exit(1)

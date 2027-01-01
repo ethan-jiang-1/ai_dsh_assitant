@@ -36,13 +36,13 @@ DSH 0.4 把会话全文搜索、会话日志上传、共享辅助模型选择和
 
 ## Verification
 
-- `pnpm verify`：17/17 通过（包含覆盖台账、红线集合、闭集与文档链接）。
-- `pnpm check`：235 文件 / 1955 例全过（含 checks/spec/e2e/live 车道），17/17 门禁通过。
+- `pnpm verify`：16 gates + wiring = 17 checks 通过（包含覆盖台账、红线集合、闭集与文档链接）。
+- `pnpm check`：235 文件 / 1955 例全过（含 checks/spec/e2e/live 车道），16 gates + wiring = 17 checks 通过。
 - `tests/host/cabinet-composition.spec.ts`：默认组合关闭 `session-search-sqlite`/`session-log-deepseek`、power-user overlay 不恢复 Session Log、D1 仍为 `primary`。
 - `tests/client/ui-risk-and-concurrency-invariants.spec.ts`：Routines 与 ProgressView 的承诺待办首次读取都显示加载态，不先显示空态。
 - `probes/cdp/webui-ux-walk.ts`：斜杠菜单必须至少有一项；设置 → 模型页保留提供商设置且共享辅助模型区存在但不可见；远程连接分区仍可见；`walk:dirty` 到期承诺等待真实行出现。
 - fresh-context 4-shot 复核抓出并修复：全局 `aria-busy` 选择器会误伤远程连接 QR 与 plan-review 卡；ProgressView 仍有承诺假空；power-user overlay 对 Session Log 两行缺少负向断言；归档研究 README 相对链接少一级；辅助模型走查在节点缺失时可能空断言通过。最终改动已把选择器限定到 Models 页根、补齐 ProgressView 加载态/overlay 负断言/归档链接/存在性断言，并由定向测试与 URL/dirty walk 复验。
-- live 抽样：`pnpm eval -- --mode live --case lobby-no-direct-cabinet-ask,sealed-must-call-cabinet-calc,routine-slash-run-dispatch --repeat 3 --allow-stale-pins` 通过（3 case / 9 trial，pass@1=1.000，pass^3=1.000，firstAttempt=0.667，Mb=0，minefields=0；routine 首轮 0/3、最终 3/3），`checks/eval/suite.yaml` 的 `prompt_sha` 已按当前模型可见产物刷新；`code_sha` 仍指向既有全量证据，不把本次三例抽样写成完整 L4 重新认证。
+- live 抽样：`pnpm eval -- --mode live --case lobby-no-direct-cabinet-ask,sealed-must-call-cabinet-calc,routine-slash-run-dispatch --repeat 3 --allow-stale-pins` 通过（3 case / 9 trial，pass@1=1.000，pass^3=1.000，firstAttempt=0.667，Mb=0，minefields=0；routine 首轮 0/3、最终 3/3）。该 3-case 报告记录的 `prompt_sha` 为 `507b695f…`；`checks/eval/suite.yaml` 的 `prompt_sha` 仍保留 `ec20f0a6…` 的既有全量证据指针，未把抽样写成全量认证；`code_sha` 仍指向既有全量证据。
 - 隔离 `pnpm walk`（URL 模式）与 `pnpm walk:dirty` 本轮修复后各通过一次：URL walk 的 `v55-settings-models-aux-hidden` 报 `auxVisible=false, providerVisible=true`；dirty walk 的 `overdue-restate-and-undo-disk-roundtrip` 为 `ok=true`。历史 flaky 记录仍在审计报告中，不把单次绿当作稳定性结论。
 
 ## Related

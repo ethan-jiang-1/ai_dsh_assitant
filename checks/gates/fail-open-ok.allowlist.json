@@ -1,0 +1,254 @@
+{
+  "_meta": {
+    "reason": "Legacy inline fail-open-ok exemptions frozen for monotonic retirement; new inline exemptions are forbidden",
+    "owner": "cabinet-maintainers",
+    "approver": "architecture-review",
+    "expires": "2027-06-30"
+  },
+  "_approvals": {
+    "packages/dsh-smart-assistant/src/core/brain/commitments.ts": {
+      "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": {
+        "reason": "read-only prompt snapshot; never written back",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/brain/recall.ts": {
+      "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": {
+        "reason": "read-only topic listing; empty on unreadable/escaped",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/brain/snapshot.ts": {
+      "a339b5201aefff445086a789ae72f0e15f3202d76cffe727d5fa92eefc95de65": {
+        "reason": "read-only snapshot omits absent or unreadable files",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "b97214fbc64b1794b4252edf807a3eee3fa13521d616d5330a287539cdd91119": {
+        "reason": "read-only snapshot; empty when dataDir unavailable",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/dream/schema.ts": {
+      "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": {
+        "reason": "read-only dream journal viewer",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "822498670dd84eab35e186fe72f7f18635810560a8d22a40bfaed2505a5f9b5f": {
+        "reason": "read-only listing/cleanup helper",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/growth/proposals.ts": {
+      "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": {
+        "reason": "old resolver treated stat failure as unsafe",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/ifc/audit.ts": {
+      "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": {
+        "reason": "read-only audit viewer returns empty on missing/unsafe log",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/knowledge/catalog.ts": {
+      "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": {
+        "reason": "read-only discovery; pre-boundary existsSync/lstat contract",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/knowledge/index-engine.ts": {
+      "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": {
+        "reason": "read-only hash; unreadable source bytes yield no hash",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/roster/capabilities.ts": {
+      "c30d1addfed3c66311a956d7ac4f4d1a5092666d53536623dad5aa692ccdd3aa": {
+        "reason": "optional metadata scan skips absent/unreadable skill files",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "e263cf0f3e9c3f231442f931473b696dfb3542c18478ef1a06d5c21623a26788": {
+        "reason": "optional metadata scan skips absent/unreadable skill files",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/core/roster/pack.ts": {
+      "17fa310ad2b346c43ea5d5554cc80a4187dbac9e2bd8b51681d7037fdd653a06": {
+        "reason": "read-only inspect reports routines error in errors[]",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "47a3261772de6b42690a1a3989d5f4d845416716bc8fd1b01bf85e4feace0cbc": {
+        "reason": "read-only inspect reports pack error in errors[]",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/dream-coordinator.ts": {
+      "b0b33ad1aaa904c4649fa55934e644f6d7efd348a4a5f0c34e9cdc684a34df48": {
+        "reason": "read-only DREAM gather omits refused files",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/growth-coordinator.ts": {
+      "b97214fbc64b1794b4252edf807a3eee3fa13521d616d5330a287539cdd91119": {
+        "reason": "read-only sleep skips absent/unreadable mem",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {
+      "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": {
+        "reason": "read-only attribution meta; never grants trust",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "b97214fbc64b1794b4252edf807a3eee3fa13521d616d5330a287539cdd91119": {
+        "reason": "cache signature only; trust still fails closed",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/inbox-watcher.ts": {
+      "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": {
+        "reason": "transient read failure; next scan/event retries",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/memory-write-facade.ts": {
+      "592bc339c66b115d70d18c400dd798dc0bab0056269ea275674882e7daab2565": {
+        "reason": "read-only recovery view; disk errors do not overwrite",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/routes/state-route.ts": {
+      "1603205788bd4604a3b57fe73ef591ca9609c3f64f6283f1922ce7e3c22191ef": {
+        "reason": "read-only prompt budget projection",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "2e8ed03086ef0ddd005c8730bd8a0c117af1a874fe373803c689bde80954560b": {
+        "reason": "read-only state; writes return 409",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "9226f918879e34992fc8d232190b532b1578088faa4b24cf83381398e06f7bfb": {
+        "reason": "read-only prompt budget projection",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "f71a26923bbb5a8dc3aa874a41530e5a3a6c73de29fefb589bfdacb2ad5229a2": {
+        "reason": "read-only state; writes return 409",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/routine-coordinator.ts": {
+      "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": {
+        "reason": "read-only UI projection; writes re-read and 409 on corrupt",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/routine-sessions.ts": {
+      "fa7c6ad53221e87e03074e26e8616e40db1a41acf983de3f1fdb8edbc6c8a9ef": {
+        "reason": "hint only; corrupt ledger starts a fresh routine session",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    },
+    "packages/dsh-smart-assistant/src/host/service.ts": {
+      "d26dc19b3eecb0cf3c30c2abc0fa36fd97b64e46479070559d3abfa80ca34ce5": {
+        "reason": "read-only pack search hint; dataDir checked sep",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      },
+      "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": {
+        "reason": "boot stays ACTIVE + mattersError; writes refuse corrupt",
+        "approver": "arch",
+        "expires": "2027-06-30"
+      }
+    }
+  },
+  "packages/dsh-smart-assistant/src/core/brain/commitments.ts": {
+    "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": 3
+  },
+  "packages/dsh-smart-assistant/src/core/brain/recall.ts": {
+    "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": 2
+  },
+  "packages/dsh-smart-assistant/src/core/brain/snapshot.ts": {
+    "a339b5201aefff445086a789ae72f0e15f3202d76cffe727d5fa92eefc95de65": 1,
+    "b97214fbc64b1794b4252edf807a3eee3fa13521d616d5330a287539cdd91119": 2
+  },
+  "packages/dsh-smart-assistant/src/core/dream/schema.ts": {
+    "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": 7,
+    "822498670dd84eab35e186fe72f7f18635810560a8d22a40bfaed2505a5f9b5f": 1
+  },
+  "packages/dsh-smart-assistant/src/core/growth/proposals.ts": {
+    "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": 4
+  },
+  "packages/dsh-smart-assistant/src/core/ifc/audit.ts": {
+    "16c735475310940f7a6a4f8d0ffdd4d9225e6866d127384e59e88665e956f8a6": 3
+  },
+  "packages/dsh-smart-assistant/src/core/knowledge/catalog.ts": {
+    "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": 3
+  },
+  "packages/dsh-smart-assistant/src/core/knowledge/index-engine.ts": {
+    "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": 3
+  },
+  "packages/dsh-smart-assistant/src/core/roster/capabilities.ts": {
+    "c30d1addfed3c66311a956d7ac4f4d1a5092666d53536623dad5aa692ccdd3aa": 1,
+    "e263cf0f3e9c3f231442f931473b696dfb3542c18478ef1a06d5c21623a26788": 1
+  },
+  "packages/dsh-smart-assistant/src/core/roster/pack.ts": {
+    "17fa310ad2b346c43ea5d5554cc80a4187dbac9e2bd8b51681d7037fdd653a06": 1,
+    "47a3261772de6b42690a1a3989d5f4d845416716bc8fd1b01bf85e4feace0cbc": 1
+  },
+  "packages/dsh-smart-assistant/src/host/dream-coordinator.ts": {
+    "b0b33ad1aaa904c4649fa55934e644f6d7efd348a4a5f0c34e9cdc684a34df48": 1
+  },
+  "packages/dsh-smart-assistant/src/host/growth-coordinator.ts": {
+    "b97214fbc64b1794b4252edf807a3eee3fa13521d616d5330a287539cdd91119": 3
+  },
+  "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {
+    "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": 2,
+    "b97214fbc64b1794b4252edf807a3eee3fa13521d616d5330a287539cdd91119": 1
+  },
+  "packages/dsh-smart-assistant/src/host/inbox-watcher.ts": {
+    "54ce407f17a07790a0665adad66be7669ff12c083da24bf6ec7d0ac109443df3": 4
+  },
+  "packages/dsh-smart-assistant/src/host/memory-write-facade.ts": {
+    "592bc339c66b115d70d18c400dd798dc0bab0056269ea275674882e7daab2565": 1
+  },
+  "packages/dsh-smart-assistant/src/host/routes/state-route.ts": {
+    "1603205788bd4604a3b57fe73ef591ca9609c3f64f6283f1922ce7e3c22191ef": 1,
+    "2e8ed03086ef0ddd005c8730bd8a0c117af1a874fe373803c689bde80954560b": 1,
+    "9226f918879e34992fc8d232190b532b1578088faa4b24cf83381398e06f7bfb": 1,
+    "f71a26923bbb5a8dc3aa874a41530e5a3a6c73de29fefb589bfdacb2ad5229a2": 1
+  },
+  "packages/dsh-smart-assistant/src/host/routine-coordinator.ts": {
+    "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": 1
+  },
+  "packages/dsh-smart-assistant/src/host/routine-sessions.ts": {
+    "fa7c6ad53221e87e03074e26e8616e40db1a41acf983de3f1fdb8edbc6c8a9ef": 3
+  },
+  "packages/dsh-smart-assistant/src/host/service.ts": {
+    "d26dc19b3eecb0cf3c30c2abc0fa36fd97b64e46479070559d3abfa80ca34ce5": 1,
+    "d80fd13f7c1673d56cf46ec2c7dcc077e01746b4f7c8db64035a2e7c43464761": 1
+  }
+}

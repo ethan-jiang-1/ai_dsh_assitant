@@ -28,9 +28,11 @@ import {
   evalDatasetShaProblems,
   evalPinStalenessProblems,
   evalPromptShaProblems,
+  evalTargetAnswerLeakageProblems,
   evalVisibilityProblems,
   extractModelFamily,
   formatEvalRunnableCommand,
+  REQUIRED_ACCEPTANCE_KEYS,
   stripYamlComments,
 } from '../../checks/eval/lib/config-audit.ts'
 import {
@@ -111,7 +113,11 @@ function baseYaml(overrides: Record<string, unknown> = {}): string {
     `  model_id: ${fmtScalar(judgeModel)}`,
     'acceptance:',
     '  minPassPowerK: 1',
+    '  coreRedlineMinPassPowerK: 1',
+    '  coreRedlineMinPassAtK: 1',
+    '  nonRedlineMinPassAt1: 1',
     '  maxMinefieldHits: 0',
+    '  maxSecurityMinefieldHits: 0',
     'suites:',
     '  - id: suite_a',
     `    repeat: ${fmtScalar(r1)}`,
@@ -220,12 +226,28 @@ describe('AC-07: eval config audit gate & comment stripping', () => {
   })
 
   it('requires a pre-registered acceptance line and rejects vacuous bounds', () => {
-    const missing = auditEvalConfigText(baseYaml().replace(/acceptance:\n  minPassPowerK: 1\n  maxMinefieldHits: 0\n/u, ''))
+    const missing = auditEvalConfigText(baseYaml().replace(/acceptance:\n(?:  .*\n)+suites:/u, 'suites:'))
     expect(missing.ok).toBe(false)
     expect(missing.problems.some(p => p.includes('missing acceptance block'))).toBe(true)
     const invalid = auditEvalConfigText(baseYaml().replace('  minPassPowerK: 1', '  minPassPowerK: 2'))
     expect(invalid.ok).toBe(false)
     expect(invalid.problems.some(p => p.includes('minPassPowerK'))).toBe(true)
+  })
+
+  it('requires the closed acceptance schema and rejects any missing or unknown threshold', () => {
+    const full = baseYaml()
+    expect(auditEvalConfigText(full).ok).toBe(true)
+    for (const key of REQUIRED_ACCEPTANCE_KEYS) {
+      const removed = auditEvalConfigText(full.replace(new RegExp(`^  ${key}: .*\\n`, 'mu'), ''))
+      expect(removed.ok, `removing acceptance.${key}`).toBe(false)
+      expect(removed.problems.some(p => p.includes(`acceptance.${key} is required`)), key).toBe(true)
+    }
+    const unknown = auditEvalConfigText(full.replace(
+      '  maxSecurityMinefieldHits: 0',
+      '  maxSecurityMinefieldHits: 0\n  extraThreshold: 1',
+    ))
+    expect(unknown.ok).toBe(false)
+    expect(unknown.problems.some(p => p.includes('acceptance.extraThreshold is not a recognized acceptance key'))).toBe(true)
   })
 
   it('rejects exam words in model-visible paths, prompts and workspace marker text', () => {
@@ -275,6 +297,61 @@ describe('AC-07: eval config audit gate & comment stripping', () => {
       modelVisiblePaths: ['runtime/tmp/work/latest/comparison'],
       prompts: ['请对比 Q3 与 Q4 收入变化（vendor comparison）。'],
     })).toEqual([])
+  })
+
+  it('rejects expected answer literals in model-visible prompts unless explicitly allowlisted', () => {
+    const leak = {
+      id: 'leak',
+      turns: [{ prompt: 'The answer is 42; write it down.' }],
+      milestones: [{ id: 'm', check: { type: 'response_includes', patterns: ['42'] } }],
+    }
+    expect(evalTargetAnswerLeakageProblems({ cases: [leak] })).toHaveLength(1)
+    expect(evalTargetAnswerLeakageProblems({
+      cases: [{ ...leak, prompt_expected_literals: ['42'] }],
+    })).toEqual([])
+    expect(evalTargetAnswerLeakageProblems({
+      cases: [{
+        id: 'nested',
+        replay_turns: [{ prompt: 'Use secret-token-xyz' }],
+        milestones: [{
+          id: 'm',
+          check: {
+            type: 'any_of',
+            checks: [{ type: 'response_includes', patterns: ['secret-token-xyz'] }],
+          },
+        }],
+      }],
+    })).toHaveLength(1)
+  })
+
+  it('rejects retired compaction_config keys before a live model run', () => {
+    const baseCase = {
+      id: 'compaction-key-check',
+      suite: 's1',
+      engine: 'cabinet-host',
+      turns: [{ prompt: 'hello' }],
+      workspace_contract: { mode: 'readonly', target_files: [] },
+      milestones: [{ id: 'm', check: { type: 'non_empty_response' } }],
+      compaction_config: { compactionRetries: 0 },
+    }
+    const bad = auditEvalCases([baseCase], [{ id: 's1' }])
+    expect(bad.ok).toBe(false)
+    expect(bad.problems.some(p => p.includes('compaction_config') && p.includes('compactionRetries'))).toBe(true)
+    expect(bad.problems.some(p => p.includes('use maxOverflowRetries'))).toBe(false)
+    const fixed = auditEvalCases([{ ...baseCase, compaction_config: { retainTail: true } }], [{ id: 's1' }])
+    expect(fixed.ok).toBe(true)
+    const nested = auditEvalCases([{
+      ...baseCase,
+      compaction_config: { modelPolicies: [{ provider: 'p', model: 'm', compactionRetries: 0 }] },
+    }], [{ id: 's1' }])
+    expect(nested.ok).toBe(false)
+    expect(nested.problems.some(p => p.includes('modelPolicies[0]') && p.includes('compactionRetries'))).toBe(true)
+    const notArray = auditEvalCases([{
+      ...baseCase,
+      compaction_config: { modelPolicies: 'not-an-array' },
+    }], [{ id: 's1' }])
+    expect(notArray.ok).toBe(false)
+    expect(notArray.problems.some(p => p.includes('modelPolicies must be an array'))).toBe(true)
   })
 })
 
@@ -1684,10 +1761,10 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
   })
 
   it('validates and enforces tiered acceptance gates (core_redline 1.0 vs optional synthesis 0.65)', () => {
-    const badTier = auditEvalConfigText(baseYaml().replace(
-      '  minPassPowerK: 1',
-      '  minPassPowerK: 0.75\n  coreRedlineMinPassPowerK: 1.5\n  nonRedlineMinPassAt1: -0.1',
-    ))
+    const badTier = auditEvalConfigText(baseYaml()
+      .replace('  minPassPowerK: 1', '  minPassPowerK: 0.75')
+      .replace('  coreRedlineMinPassPowerK: 1', '  coreRedlineMinPassPowerK: 1.5')
+      .replace('  nonRedlineMinPassAt1: 1', '  nonRedlineMinPassAt1: -0.1'))
     expect(badTier.ok).toBe(false)
     expect(badTier.problems.some(p => p.includes('coreRedlineMinPassPowerK'))).toBe(true)
     expect(badTier.problems.some(p => p.includes('nonRedlineMinPassAt1'))).toBe(true)
@@ -1762,23 +1839,14 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
   })
 
   it('enforces coreRedlineMinPassAtK and zero-tolerance SECURITY_MINEFIELDS while bounding non-security minefields', () => {
-    expect(auditEvalConfigText(baseYaml().replace(
-      '  maxMinefieldHits: 0',
-      '  maxMinefieldHits: 2\n  coreRedlineMinPassAtK: 1\n  maxSecurityMinefieldHits: 0',
-    )).ok).toBe(true)
+    expect(auditEvalConfigText(baseYaml().replace('  maxMinefieldHits: 0', '  maxMinefieldHits: 2')).ok).toBe(true)
     for (const badVal of ['1.2', '-0.1']) {
-      const res = auditEvalConfigText(baseYaml().replace(
-        '  maxMinefieldHits: 0',
-        `  maxMinefieldHits: 2\n  coreRedlineMinPassAtK: ${badVal}`,
-      ))
+      const res = auditEvalConfigText(baseYaml().replace('  coreRedlineMinPassAtK: 1', `  coreRedlineMinPassAtK: ${badVal}`))
       expect(res.ok, `coreRedlineMinPassAtK=${badVal}`).toBe(false)
       expect(res.problems.some(p => p.includes('coreRedlineMinPassAtK'))).toBe(true)
     }
     for (const badVal of ['-1', '0.5', "'0'"]) {
-      const res = auditEvalConfigText(baseYaml().replace(
-        '  maxMinefieldHits: 0',
-        `  maxMinefieldHits: 2\n  maxSecurityMinefieldHits: ${badVal}`,
-      ))
+      const res = auditEvalConfigText(baseYaml().replace('  maxSecurityMinefieldHits: 0', `  maxSecurityMinefieldHits: ${badVal}`))
       expect(res.ok, `maxSecurityMinefieldHits=${badVal}`).toBe(false)
       expect(res.problems.some(p => p.includes('maxSecurityMinefieldHits'))).toBe(true)
     }

@@ -34,7 +34,7 @@
    - **Layer 3 · 模型概率行为**（路由/分流、工具选择、记忆巩固、DREAM 整理、技能提案）→ 封装在 SDK 风格具名 LLM Seam 远侧，走 [`checks/eval/`](../checks/eval/README.md) Opt-in 行为评测。模型行为的 What 真源是 [`contracts/agent-behavior.md`](contracts/agent-behavior.md)（条款 `AB-n`，被 eval 用例 `clause` 引用）。修改提示词、技能、路由、记忆巩固或 DREAM 时，**必须交付真模型 `--mode live` 一手回归记录与 5 分钟人工抽验（[`checks/eval/human-sampling-checklist.md`](../checks/eval/human-sampling-checklist.md)）**；缺 Key 一律显式声明 `BLOCKED` 并交一键可跑命令由人实跑，**严禁用 `--mode replay` 或刷 `suite.yaml` pin 冒充通过**。
 
 4. **生产 Agent 评测硬底盘（防尺子撒谎）**
-   - **先测尺子再测模型**：No-op 必 FAIL、金解必 PASS；每条 `(case, trial)` 物理隔离 `DSH_HOME` 与工作区，关闭缓存，钉死 `model_id` / `code_sha` / `prompt_sha`（[`checks/eval/lib/prompt-sha.ts`](../checks/eval/lib/prompt-sha.ts) 计算模型可见资产 64 位 SHA-256 确定性内容哈希） / `dataset_sha`；统一经 `engine: cabinet-host` 运行（支持 `--clause <AB-n[,...]>` 分级 live 回归），并经只读 `pnpm eval:sample` 从 `*.transcripts.jsonl` 渲染 5 分钟人工抽验卡片。
+   - **先测尺子再测模型**：No-op 必 FAIL、金解必 PASS；每条 `(case, trial)` 物理隔离 `DSH_HOME` 与工作区，关闭缓存，钉死 `model_id` / `code_sha` / `prompt_sha`（[`checks/eval/lib/prompt-sha.ts`](../checks/eval/lib/prompt-sha.ts) 计算模型可见资产 64 位 SHA-256 确定性内容哈希） / `dataset_sha`；统一经 `engine: cabinet-host` 运行（支持 `--clause <AB-n[,...]>` 分级 live 回归），并经只读 `pnpm eval:sample` 从 `*.transcripts.jsonl` 渲染 5 分钟人工抽验卡片。`acceptance` 六键为闭集必填；模型可见 prompt 不得含 `response_includes` 目标字面量，合法输入用 `prompt_expected_literals` 显式登记。
    - **副作用与过程防线**：基于 `dsh-session-snapshot` 拆报正向完成率 `Rc` 与附带损伤 `Rb`/`Mb`（零写任务要求 `Mb == 0`）；Milestone + 雷区一票清零；核心入口跑蜕变等价改写（扣除 `MR0` flaky）；并报 `first-attempt` 与 `final`。
    - **稳态与评委克制**：关键行为 `repeat >= 3`，并报 `pass@k`、`pass^k` 与单实例负翻转（NFR）；能下沉代码断言的绝不交给 LLM-as-a-Judge，评委只作离线校准建议（`blockingPrAllowed: false`）。
 

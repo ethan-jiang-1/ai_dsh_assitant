@@ -119,14 +119,14 @@ function readExistingMemoryForCapCheck(
 ): { readonly status: 'ok'; readonly text: string } | { readonly status: 'skip' } {
   const opened = openFileParentBoundary(canonicalTargetPath, 'memory target')
   if (opened.kind === 'absent') return { status: 'ok', text: '' }
-  // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  // A failed cap-check read is an explicit skip; never write based on an unreadable memory file.
   if (opened.kind !== 'ok') return { status: 'skip' }
   const info = opened.value.boundary.statEntry(opened.value.rel)
   if (info.kind === 'absent') return { status: 'ok', text: '' }
-  // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  // A failed stat is an explicit skip; never write based on an unreadable memory file.
   if (info.kind !== 'ok' || info.value.kind !== 'file') return { status: 'skip' }
   const read = opened.value.boundary.readText(opened.value.rel)
-  // fail-open-ok: preserve mutation-guard read-failure behaviour | owner: cabinet-core | approver: arch | expires: 2027-06-30
+  // A failed read is an explicit skip; never write based on an unreadable memory file.
   if (read.kind !== 'ok') return { status: 'skip' }
   return { status: 'ok', text: read.value }
 }

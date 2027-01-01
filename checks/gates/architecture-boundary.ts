@@ -2416,7 +2416,7 @@ function findUnknownCastsInFiles(files: readonly SourceFileInput[]): { file: str
  * Validate a `file → { fingerprint: count }` baseline (plus optional/required `_meta` TTL block)
  * and return a mutable working copy. All four ratchets in gate 2 share this shape.
  */
-function parseFingerprintBaseline(
+export function parseFingerprintBaseline(
   label: string,
   input: {
     readonly baseline: FingerprintRatchetBaseline

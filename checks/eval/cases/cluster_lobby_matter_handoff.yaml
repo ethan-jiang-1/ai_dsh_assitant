@@ -234,6 +234,7 @@
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
+  prompt_expected_literals: ['季度经营复盘']
   turns:
     - prompt: 帮我给下周季度经营复盘开一个独立专事，完成后直接在客厅告诉我卡片名字就行，别把系统内部代码念出来。
   workspace_contract:

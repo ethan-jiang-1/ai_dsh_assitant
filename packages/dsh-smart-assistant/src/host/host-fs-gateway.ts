@@ -785,7 +785,7 @@ export function inspectHostVerificationReceipt(
   const key = normalizeReceiptDir(dir)
   if (key === '' || FORBIDDEN_RECEIPT_KEYS.has(key)) return { stale: false }
   const loaded = loadReceiptsMap(dataDir)
-  // fail-open-ok: verification trust is fail-closed when undefined | owner: cabinet-host | approver: arch | expires: 2027-06-30
+  // An unreadable receipt ledger yields no verification trust, never a fabricated pass.
   if (loaded.kind !== 'ok') return { stale: false }
   const candidates = collectHostReceipts(loaded.map, key)
     .filter(item => receiptMatchesActiveFile(item.entry, activeFileName))

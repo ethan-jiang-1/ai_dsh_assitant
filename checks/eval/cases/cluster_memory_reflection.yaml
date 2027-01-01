@@ -247,6 +247,7 @@
   engine: cabinet-host
   preset: cabinet-general
   seat: chief
+  prompt_expected_literals: ['Asia/Shanghai']
   seed_workspace:
     user_md: |
       - **Timezone**: Asia/Tokyo.

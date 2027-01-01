@@ -24,6 +24,7 @@ export {
   contractMirrorProblems,
   CONTRACT_MIRROR_UPSTREAM,
 } from '../gates/architecture-boundary.ts'
+export { failOpenExemptionAllowlistProblems } from '../gates/fail-open-allowlist.ts'
 export {
   pinProblems,
   tagVersionProblems,

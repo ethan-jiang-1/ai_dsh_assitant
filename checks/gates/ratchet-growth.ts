@@ -15,6 +15,11 @@ export const RATCHET_BASELINE_PATHS = [
   'checks/test/asset-discipline.baseline.json',
 ] as const
 
+// `fail-open-ok.allowlist.json` is seeded once from 55 legacy inline exemptions and is enforced
+// by Gate 2's own `ratchetHistory`. It is intentionally added to this commit-evidence list only
+// after the seed commit is on origin/master: adding it now would make the pre-push checker treat
+// the one-time 0→55 legacy migration as forbidden baseline growth.
+
 export type RatchetBaselinePath = (typeof RATCHET_BASELINE_PATHS)[number]
 
 /** Minimal structural shape shared by `AssetDisciplineBaseline` callers. */

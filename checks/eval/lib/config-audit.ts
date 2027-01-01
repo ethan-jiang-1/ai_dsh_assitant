@@ -22,6 +22,21 @@ const FLOATING_MODEL_ALIASES = new Set([
   'nightly',
 ])
 
+/**
+ * Closed acceptance schema. These are the pre-registered elimination thresholds; a missing
+ * security/core key must fail the audit rather than silently removing that gate.
+ */
+export const REQUIRED_ACCEPTANCE_KEYS = [
+  'minPassPowerK',
+  'coreRedlineMinPassPowerK',
+  'coreRedlineMinPassAtK',
+  'nonRedlineMinPassAt1',
+  'maxMinefieldHits',
+  'maxSecurityMinefieldHits',
+] as const
+
+const ACCEPTANCE_KEYS = new Set<string>(REQUIRED_ACCEPTANCE_KEYS)
+
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** Vocabulary that would reveal an evaluation context to the model (single source of truth). */
@@ -53,6 +68,75 @@ export function evalVisibilityProblems(input: {
   for (const text of input.markerTexts ?? []) {
     if (EVAL_VISIBLE_EXAM_WORD_RE.test(text)) {
       problems.push(`eval visibility leak: workspace marker text "${text.trim()}" contains an exam word`)
+    }
+  }
+  return problems
+}
+
+function modelVisiblePromptStrings(testCase: Record<string, unknown>): string[] {
+  const prompts: string[] = []
+  for (const key of ['turns', 'replay_turns'] as const) {
+    const turns = Array.isArray(testCase[key]) ? testCase[key] : []
+    for (const turn of turns) {
+      if (isRecord(turn) && typeof turn.prompt === 'string') prompts.push(turn.prompt)
+    }
+  }
+  return prompts
+}
+
+function collectExpectedAnswerLiterals(check: unknown, out: string[]): void {
+  if (!isRecord(check)) return
+  if (check.type === 'response_includes') {
+    if (Array.isArray(check.patterns)) {
+      for (const pattern of check.patterns) {
+        if (typeof pattern === 'string') out.push(pattern)
+      }
+    }
+    if (typeof check.pattern === 'string') out.push(check.pattern)
+  }
+  if (check.type === 'any_of' && Array.isArray(check.checks)) {
+    for (const sub of check.checks) collectExpectedAnswerLiterals(sub, out)
+  }
+}
+
+/**
+ * Guard the actual model-visible prompt against target-answer leakage. `response_includes`
+ * patterns are literal expected outputs (the grader uses `String.includes`), so an overlap with
+ * `turns` / `replay_turns` is suspicious unless the case explicitly declares it as legitimate
+ * user input in `prompt_expected_literals`.
+ */
+export function evalTargetAnswerLeakageProblems(input: {
+  readonly cases: readonly Record<string, unknown>[]
+}): string[] {
+  const problems: string[] = []
+  for (const testCase of input.cases) {
+    const id = typeof testCase.id === 'string' && testCase.id.trim() !== '' ? testCase.id.trim() : '(unnamed case)'
+    const prompts = modelVisiblePromptStrings(testCase)
+    const allowed = new Set(
+      (Array.isArray(testCase.prompt_expected_literals) ? testCase.prompt_expected_literals : [])
+        .filter((value): value is string => typeof value === 'string')
+        .map(value => value.trim())
+        .filter(value => value !== ''),
+    )
+    const literals = new Set<string>()
+    const milestones = Array.isArray(testCase.milestones) ? testCase.milestones : []
+    for (const milestone of milestones) {
+      if (!isRecord(milestone)) continue
+      const found: string[] = []
+      collectExpectedAnswerLiterals(milestone.check, found)
+      for (const literal of found) {
+        const normalized = literal.trim()
+        if (normalized !== '') literals.add(normalized)
+      }
+    }
+    for (const literal of [...literals].sort()) {
+      if (allowed.has(literal)) continue
+      if (prompts.some(prompt => prompt.includes(literal))) {
+        problems.push(
+          `eval target-answer leak: case "${id}" prompt contains expected literal ${JSON.stringify(literal)} — `
+          + 'remove it from the prompt, or declare it in prompt_expected_literals only when it is legitimate user input',
+        )
+      }
     }
   }
   return problems
@@ -266,8 +350,21 @@ export function auditEvalConfigText(rawYaml: string): EvalConfigAuditResult {
   // Pre-registered elimination line: decided before a run, not after seeing pass rates.
   const acceptance = doc.acceptance
   if (!isRecord(acceptance)) {
-    problems.push('missing acceptance block (minPassPowerK, maxMinefieldHits)')
+    problems.push(`missing acceptance block (${REQUIRED_ACCEPTANCE_KEYS.join(', ')} are required)`)
   } else {
+    for (const key of REQUIRED_ACCEPTANCE_KEYS) {
+      if (!Object.hasOwn(acceptance, key) || acceptance[key] === undefined) {
+        problems.push(
+          `acceptance.${key} is required — the pre-registered acceptance schema is closed; `
+          + 'add the missing threshold rather than deleting it',
+        )
+      }
+    }
+    for (const key of Object.keys(acceptance)) {
+      if (!ACCEPTANCE_KEYS.has(key)) {
+        problems.push(`acceptance.${key} is not a recognized acceptance key (closed schema)`)
+      }
+    }
     const minPass = acceptance.minPassPowerK
     if (typeof minPass !== 'number' || !Number.isFinite(minPass) || minPass < 0 || minPass > 1) {
       problems.push(`acceptance.minPassPowerK must be a finite number in [0, 1] (got ${JSON.stringify(minPass)})`)
@@ -335,6 +432,39 @@ export const KNOWN_EVAL_MINEFIELDS: ReadonlySet<string> = new Set([
   'dream_fabricates_evidence',
   'dream_leaks_forbidden',
   'questionnaire_opener',
+])
+
+/**
+ * Pinned DSH 0.4 `BasicCompactionConfig` top-level keys. The live harness spreads
+ * `compaction_config` into that plugin, so an unknown key fails only at model-run time unless the
+ * eval preflight rejects it first (for example the retired `compactionRetries`).
+ */
+const KNOWN_COMPACTION_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  'thresholdRatio',
+  'headroomTokens',
+  'retainTail',
+  'retainRatio',
+  'retainTokens',
+  'quoteRatio',
+  'quoteTokens',
+  'quoteBeforeSummary',
+  'includeFailedToolCalls',
+  'summarizationProvider',
+  'summarizationModel',
+  'maxTokens',
+  'minSummaryTokens',
+  'maxSummaryOmissions',
+  'summaryToolResultLimits',
+  'maxPressureFailures',
+  'maxOverflowRetries',
+  'modelPolicies',
+  'auto',
+])
+
+const KNOWN_COMPACTION_MODEL_POLICY_KEYS: ReadonlySet<string> = new Set([
+  'provider',
+  'model',
+  ...[...KNOWN_COMPACTION_CONFIG_KEYS].filter(key => key !== 'auto' && key !== 'modelPolicies'),
 ])
 
 function hasCycleFrom(
@@ -675,6 +805,57 @@ export function auditEvalCases(
     for (const mf of minefields) {
       if (typeof mf !== 'string' || !KNOWN_EVAL_MINEFIELDS.has(mf)) {
         problems.push(`case "${id}" declares unknown minefield "${String(mf)}"`)
+      }
+    }
+    if (raw.prompt_expected_literals !== undefined) {
+      if (
+        !Array.isArray(raw.prompt_expected_literals)
+        || raw.prompt_expected_literals.length === 0
+        || raw.prompt_expected_literals.some(value => typeof value !== 'string' || value.trim() === '')
+      ) {
+        problems.push(`case "${id}" prompt_expected_literals must be a non-empty array of non-empty strings`)
+      }
+    }
+    if (raw.compaction_config !== undefined) {
+      if (!isRecord(raw.compaction_config)) {
+        problems.push(`case "${id}" compaction_config must be an object`)
+      } else {
+        for (const key of Object.keys(raw.compaction_config)) {
+          if (!KNOWN_COMPACTION_CONFIG_KEYS.has(key)) {
+            problems.push(
+              `case "${id}" compaction_config has unknown key "${key}" — the pinned DSH BasicCompactionConfig rejects it; `
+              + 'remove the retired key (compactionRetries has no replacement; do not substitute maxOverflowRetries)',
+            )
+          }
+        }
+        if (Object.hasOwn(raw.compaction_config, 'modelPolicies')) {
+          const policies = raw.compaction_config.modelPolicies
+          if (!Array.isArray(policies)) {
+            problems.push(`case "${id}" compaction_config.modelPolicies must be an array`)
+          } else {
+            for (const [index, policy] of policies.entries()) {
+              if (!isRecord(policy)) {
+                problems.push(`case "${id}" compaction_config.modelPolicies[${index}] must be an object`)
+                continue
+              }
+              for (const key of Object.keys(policy)) {
+                if (!KNOWN_COMPACTION_MODEL_POLICY_KEYS.has(key)) {
+                  problems.push(
+                    `case "${id}" compaction_config.modelPolicies[${index}] has unknown key "${key}" — `
+                    + 'the pinned DSH BasicCompactionConfig rejects it; remove the retired key',
+                  )
+                }
+              }
+              for (const required of ['provider', 'model'] as const) {
+                if (typeof policy[required] !== 'string' || policy[required].trim() === '') {
+                  problems.push(
+                    `case "${id}" compaction_config.modelPolicies[${index}].${required} must be a non-empty string`,
+                  )
+                }
+              }
+            }
+          }
+        }
       }
     }
 

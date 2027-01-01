@@ -44,6 +44,7 @@ import {
   hostFsGatewayProblems,
   rawFsImportRatchetProblems,
   failOpenCollapseRatchetProblems,
+  failOpenExemptionAllowlistProblems,
   topLevelAwaitProblems,
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
@@ -266,6 +267,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
   const deprecatedSuppressionBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'deprecated-suppressions.baseline.json'))) as FingerprintRatchetBaseline
   const rawFsImportBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'raw-fs-imports.baseline.json'))) as FingerprintRatchetBaseline
   const failOpenBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'fail-open-collapses.baseline.json'))) as FingerprintRatchetBaseline
+  const failOpenOkAllowlist = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'fail-open-ok.allowlist.json'))) as FingerprintRatchetBaseline
   const today = new Date().toISOString().slice(0, 10)
   const ratchetHistory = [
     ['checks/gates/unknown-casts.baseline.json', unknownCastBaseline],
@@ -273,6 +275,7 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ['checks/gates/deprecated-suppressions.baseline.json', deprecatedSuppressionBaseline],
     ['checks/gates/raw-fs-imports.baseline.json', rawFsImportBaseline],
     ['checks/gates/fail-open-collapses.baseline.json', failOpenBaseline],
+    ['checks/gates/fail-open-ok.allowlist.json', failOpenOkAllowlist],
   ] as const
   const ratchetGrowth = ratchetHistory.flatMap(([path]) => {
     const currentText = read(join(repoRoot, path))
@@ -348,6 +351,13 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...failOpenCollapseRatchetProblems({
       sources: pkgAndCoreSources,
       baseline: failOpenBaseline,
+      requireMeta: true,
+      requireEntryMeta: true,
+      today,
+    }),
+    ...failOpenExemptionAllowlistProblems({
+      sources: pkgAndCoreSources,
+      allowlist: failOpenOkAllowlist,
       requireMeta: true,
       requireEntryMeta: true,
       today,
