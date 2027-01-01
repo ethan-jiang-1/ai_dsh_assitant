@@ -1,0 +1,911 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSH 0.4 借力：一页决策简报（v2 修正版）</title>
+<style>
+  :root {
+    --paper: #f4eee3;
+    --paper-2: #fffaf1;
+    --paper-3: #fbf5e9;
+    --ink: #1d1b18;
+    --ink-2: #3f3a33;
+    --muted: #6b6258;
+    --line: #d8cdbd;
+    --green: #1e6a55;
+    --green-soft: #e3efe8;
+    --green-line: rgba(30, 106, 85, .26);
+    --rust: #a5482c;
+    --rust-soft: #f4e4db;
+    --rust-line: rgba(165, 72, 44, .26);
+    --gold: #9b742a;
+    --gold-soft: #f5ecd8;
+    --gold-line: rgba(155, 116, 42, .28);
+    --blue: #345b7a;
+    --blue-soft: #e7eef5;
+    --blue-line: rgba(52, 91, 122, .25);
+    --shadow: 0 1px 0 rgba(0, 0, 0, .03), 0 18px 48px rgba(70, 55, 30, .08);
+    --shadow-soft: 0 1px 0 rgba(0, 0, 0, .02), 0 8px 24px rgba(70, 55, 30, .055);
+    --radius: 20px;
+    --sans: "Avenir Next", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --serif: "Noto Serif SC", "Songti SC", "STSong", "Times New Roman", serif;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background:
+      radial-gradient(1100px 540px at 88% -12%, rgba(230, 201, 159, .44), transparent 62%),
+      radial-gradient(760px 460px at -12% 30%, rgba(208, 224, 209, .36), transparent 62%),
+      var(--paper);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection { background: rgba(30, 106, 85, .18); }
+  a { color: var(--green); text-decoration-thickness: .08em; text-underline-offset: .18em; }
+  a:hover { color: #154b3c; }
+  button { font: inherit; }
+  code {
+    font-family: var(--mono);
+    font-size: .88em;
+    background: rgba(29, 27, 24, .055);
+    border-radius: 5px;
+    padding: .12em .34em;
+    white-space: break-spaces;
+  }
+  .skip-link {
+    position: absolute; left: 12px; top: -60px; z-index: 100;
+    padding: 9px 13px; border-radius: 8px; background: var(--ink); color: #fff;
+  }
+  .skip-link:focus { top: 12px; }
+  .wrap { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+  .correction {
+    margin-top: 22px; padding: 16px 18px; border: 1px solid var(--green-line);
+    border-left: 4px solid var(--green); border-radius: 14px;
+    background: rgba(227, 239, 232, .44); color: var(--ink-2);
+    font-size: 13px; line-height: 1.7;
+  }
+  .correction .tag {
+    display: block; margin-bottom: 4px; color: var(--green);
+    font: 600 10.5px/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+  }
+  .correction p { margin: 0; }
+  .correction strong { color: var(--ink); }
+
+  .masthead { padding: 54px 0 28px; }
+  .kicker {
+    display: flex; align-items: center; gap: 10px;
+    color: var(--muted); font: 600 11px/1.5 var(--mono);
+    letter-spacing: .12em; text-transform: uppercase;
+  }
+  .kicker .dot {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 0 4px rgba(30, 106, 85, .12); flex: none;
+  }
+  .masthead h1 {
+    margin: 22px 0 16px; max-width: 900px;
+    font-family: var(--serif); font-weight: 700;
+    font-size: clamp(42px, 7.2vw, 86px); line-height: 1.05;
+    letter-spacing: -.035em;
+  }
+  .masthead h1 em { color: var(--green); font-style: normal; }
+  .masthead .lede {
+    margin: 0; max-width: 780px; color: var(--ink-2);
+    font-size: clamp(17px, 2vw, 21px); line-height: 1.6;
+  }
+  .masthead .meta {
+    display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 20px;
+    color: var(--muted); font: 500 12px/1.5 var(--mono);
+  }
+  .meta .status {
+    display: inline-flex; align-items: center; gap: 7px;
+    color: var(--green); background: var(--green-soft);
+    border: 1px solid var(--green-line); padding: 3px 9px; border-radius: 999px;
+  }
+  .meta .status i { width: 5px; height: 5px; border-radius: 50%; background: var(--green); }
+
+  .toc {
+    position: sticky; top: 0; z-index: 30;
+    background: rgba(244, 238, 227, .86);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border-top: 1px solid rgba(216, 205, 189, .55);
+    border-bottom: 1px solid rgba(216, 205, 189, .7);
+  }
+  .toc .wrap {
+    display: flex; gap: 4px; overflow-x: auto; padding: 9px 0;
+    scrollbar-width: none;
+  }
+  .toc .wrap::-webkit-scrollbar { display: none; }
+  .toc a {
+    flex: none; padding: 7px 11px; border-radius: 999px;
+    color: var(--muted); text-decoration: none; font-size: 13px; white-space: nowrap;
+  }
+  .toc a:hover, .toc a:focus-visible { background: rgba(30, 106, 85, .09); color: var(--green); }
+  .toc-label {
+    flex: none; padding: 7px 8px 7px 0; color: var(--muted);
+    font: 600 10px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase;
+  }
+
+  main { padding-bottom: 30px; }
+  .section { padding-top: 58px; scroll-margin-top: 72px; }
+  .section-head { max-width: 860px; margin-bottom: 24px; }
+  .eyebrow {
+    display: block; color: var(--green);
+    font: 600 11px/1.5 var(--mono); letter-spacing: .14em; text-transform: uppercase;
+  }
+  .section-head h2 {
+    margin: 9px 0 10px; font-family: var(--serif); font-weight: 700;
+    font-size: clamp(29px, 4vw, 46px); line-height: 1.16; letter-spacing: -.025em;
+  }
+  .section-head p { margin: 0; color: var(--muted); font-size: 17px; max-width: 760px; }
+
+  .verdict-grid {
+    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, .65fr);
+    gap: 22px; align-items: stretch;
+  }
+  .big-card {
+    position: relative; overflow: hidden;
+    background: var(--paper-2); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 30px 32px; box-shadow: var(--shadow);
+  }
+  .big-card::after {
+    content: "01"; position: absolute; right: 22px; bottom: -20px;
+    color: rgba(30, 106, 85, .065); font: 700 150px/1 var(--serif); pointer-events: none;
+  }
+  .big-label { color: var(--green); font: 600 11px/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+  .big-text {
+    position: relative; z-index: 1; margin: 12px 0 14px; max-width: 760px;
+    font-family: var(--serif); font-size: clamp(23px, 2.7vw, 32px); line-height: 1.38;
+    letter-spacing: -.015em;
+  }
+  .big-card p.sub { position: relative; z-index: 1; margin: 0; max-width: 760px; color: var(--ink-2); font-size: 15px; }
+  .rule {
+    background: #24251f; color: #f5efe4; border-radius: var(--radius);
+    padding: 26px 26px 23px; box-shadow: var(--shadow);
+  }
+  .rule h3 { margin: 0 0 6px; font-family: var(--serif); font-size: 24px; }
+  .rule p { margin: 0; color: #d8d0c2; font-size: 14px; }
+  .rule ol { margin: 14px 0 15px; padding: 0; list-style: none; counter-reset: rank; }
+  .rule li {
+    counter-increment: rank; position: relative; padding-left: 29px; margin: 9px 0;
+    color: #eee7da; font-size: 14px; line-height: 1.5;
+  }
+  .rule li::before {
+    content: counter(rank, decimal-leading-zero); position: absolute; left: 0; top: 1px;
+    color: #c7a46a; font: 600 10px/1.5 var(--mono); letter-spacing: .05em;
+  }
+  .rule .foot { margin-top: 14px; padding-top: 13px; border-top: 1px solid rgba(245, 239, 228, .16); color: #c8beae; font-size: 12.5px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 17px 0 0; padding: 0; list-style: none; }
+  .chips li {
+    padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px;
+    background: rgba(255, 250, 241, .65); color: var(--muted);
+    font: 500 11.5px/1.45 var(--mono);
+  }
+  .chips li strong { color: var(--green); font-weight: 600; }
+
+  .priority { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; }
+  .p-card {
+    display: grid; grid-template-columns: 84px minmax(0, 1fr);
+    background: var(--paper-2); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow-soft); overflow: hidden;
+  }
+  .p-card.p1 { border-top: 4px solid var(--green); }
+  .p-card.p2 { border-top: 4px solid var(--gold); }
+  .p-card.p3 { border-top: 4px solid var(--blue); }
+  .p-num {
+    padding: 25px 0 0 25px; color: var(--green);
+    font: 700 36px/1 var(--serif); letter-spacing: -.04em;
+  }
+  .p2 .p-num { color: var(--gold); }
+  .p3 .p-num { color: var(--blue); }
+  .p-body { padding: 24px 28px 24px 0; min-width: 0; }
+  .badges { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 7px; }
+  .badge {
+    display: inline-block; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--line); background: #fff;
+    color: var(--muted); font: 600 10.5px/1.45 var(--mono); letter-spacing: .03em;
+  }
+  .badge.good { color: var(--green); background: var(--green-soft); border-color: var(--green-line); }
+  .badge.gold { color: var(--gold); background: var(--gold-soft); border-color: var(--gold-line); }
+  .badge.warn { color: var(--rust); background: var(--rust-soft); border-color: var(--rust-line); }
+  .p-body h3 {
+    margin: 4px 0 9px; font-family: var(--serif); font-weight: 700;
+    font-size: clamp(22px, 2.7vw, 31px); line-height: 1.28; letter-spacing: -.015em;
+  }
+  .p-body .what { margin: 0 0 19px; max-width: 920px; color: var(--ink-2); font-size: 16px; }
+  .tri {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 17px;
+    padding-top: 16px; border-top: 1px solid var(--line);
+  }
+  .tri h4 {
+    margin: 0 0 5px; color: var(--muted);
+    font: 600 10.5px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase;
+  }
+  .tri p { margin: 0; color: #4d463c; font-size: 13.5px; line-height: 1.65; }
+  details.evidence { margin-top: 17px; }
+  details summary {
+    cursor: pointer; list-style: none; width: fit-content;
+    color: var(--green); font: 600 12px/1.5 var(--mono);
+    text-decoration: underline; text-decoration-thickness: .08em; text-underline-offset: .2em;
+  }
+  details summary::-webkit-details-marker { display: none; }
+  details summary::before { content: "＋ "; font-weight: 400; }
+  details[open] summary::before { content: "－ "; }
+  details summary:focus-visible { outline: 2px solid var(--green); outline-offset: 5px; border-radius: 3px; }
+  details .drawer {
+    margin-top: 10px; padding: 16px 17px; border-left: 3px solid var(--green-line);
+    background: rgba(227, 239, 232, .38); border-radius: 0 10px 10px 0;
+    color: #433c33; font-size: 13px; line-height: 1.7;
+  }
+  details .drawer p { margin: 0 0 8px; }
+  details .drawer p:last-child { margin-bottom: 0; }
+  details .drawer .src { color: var(--muted); font: 11.5px/1.6 var(--mono); }
+  details .drawer ul { margin: 5px 0 8px; padding-left: 18px; }
+  details .drawer li { margin: 4px 0; }
+
+  .findings {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px;
+  }
+  .finding {
+    background: rgba(255, 250, 241, .88); border: 1px solid var(--line);
+    border-radius: 16px; padding: 22px 23px; box-shadow: var(--shadow-soft);
+  }
+  .finding .tag {
+    display: inline-block; margin-bottom: 9px; color: var(--green);
+    font: 600 10.5px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase;
+  }
+  .finding h3 {
+    margin: 0 0 8px; font-family: var(--serif); font-size: 22px; line-height: 1.35;
+  }
+  .finding p { margin: 0; color: #4c453b; font-size: 14px; line-height: 1.7; }
+  .finding p + p { margin-top: 8px; }
+  .finding .small { color: var(--muted); font-size: 12.5px; }
+  .borrowed {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px;
+    margin-top: 18px; padding: 15px 17px; border: 1px dashed var(--line);
+    border-radius: 13px; background: rgba(255, 250, 241, .55);
+    color: var(--muted); font-size: 13px;
+  }
+  .borrowed strong { color: var(--ink-2); }
+  .withdraw {
+    margin-top: 18px; padding: 24px 26px; border: 1px solid var(--rust-line);
+    border-left: 4px solid var(--rust); border-radius: var(--radius);
+    background: var(--rust-soft); box-shadow: var(--shadow-soft);
+  }
+  .withdraw h3 {
+    margin: 0 0 8px; font-family: var(--serif); font-weight: 700;
+    font-size: clamp(22px, 2.5vw, 28px); line-height: 1.35;
+  }
+  .withdraw p { margin: 0 0 8px; color: #4f3a30; font-size: 14px; line-height: 1.7; }
+  .withdraw p:last-child { margin-bottom: 0; }
+  .withdraw .src { color: #7a5e50; font: 11.5px/1.6 var(--mono); }
+
+  .tempting-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
+  .tempting {
+    background: rgba(255, 250, 241, .72); border: 1px solid var(--line);
+    border-radius: 13px; padding: 0 16px;
+  }
+  .tempting summary {
+    all: unset; display: flex; align-items: baseline; gap: 9px; cursor: pointer;
+    width: 100%; padding: 13px 0; color: var(--ink-2); font-size: 14px; line-height: 1.5;
+  }
+  .tempting summary:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+  .tempting summary::before { content: "×"; color: var(--rust); font: 600 15px/1 var(--mono); flex: none; }
+  .tempting[open] summary::before { content: "−"; }
+  .tempting summary::-webkit-details-marker { display: none; }
+  .tempting .why {
+    padding: 0 0 14px 23px; color: #4c453b; font-size: 13px; line-height: 1.7;
+  }
+  .tempting .why p { margin: 0 0 6px; }
+  .tempting .why p:last-child { margin: 0; }
+  .tempting .why .src { color: var(--muted); font: 11.5px/1.6 var(--mono); }
+
+  .choice-board {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  .choice-card {
+    position: relative; display: flex; flex-direction: column; align-items: flex-start;
+    width: 100%; padding: 17px 18px 16px; text-align: left; cursor: pointer;
+    background: rgba(255, 250, 241, .82); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 15px;
+    box-shadow: 0 1px 0 rgba(0, 0, 0, .02);
+    transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease;
+  }
+  .choice-card:hover { border-color: rgba(30, 106, 85, .42); background: var(--paper-2); transform: translateY(-1px); }
+  .choice-card:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+  .choice-card[aria-pressed="true"] {
+    border-color: var(--green); background: var(--paper-2);
+    box-shadow: 0 0 0 2px rgba(30, 106, 85, .12), var(--shadow-soft);
+  }
+  .choice-card[aria-pressed="true"]::after {
+    content: "已选"; position: absolute; right: 14px; top: 14px;
+    color: var(--green); font: 600 10px/1.4 var(--mono); letter-spacing: .08em;
+  }
+  .choice-card .choice-tag { color: var(--muted); font: 600 10px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+  .choice-card .choice-title { margin-top: 5px; padding-right: 20px; font-family: var(--serif); font-size: 20px; line-height: 1.35; font-weight: 700; }
+  .choice-card .choice-sub { margin-top: 6px; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+  .choice-card.recommended { border-color: rgba(30, 106, 85, .4); }
+  .choice-card.recommended .choice-tag { color: var(--green); }
+  .result {
+    margin-top: 16px; padding: 22px 24px; background: #24251f; color: #f4eee3;
+    border-radius: var(--radius); box-shadow: var(--shadow);
+  }
+  .result .result-label { color: #c7a46a; font: 600 10.5px/1.5 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+  .result h3 { margin: 7px 0 13px; font-family: var(--serif); font-size: 25px; line-height: 1.3; }
+  .result .say {
+    margin: 0 0 14px; padding: 13px 15px; border-radius: 10px;
+    background: rgba(245, 239, 228, .085); color: #f5efe4;
+    font-family: var(--serif); font-size: 17px; line-height: 1.65;
+  }
+  .result .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .copy-btn {
+    padding: 7px 13px; border-radius: 8px; cursor: pointer;
+    border: 1px solid rgba(245, 239, 228, .28); background: transparent; color: #f4eee3;
+    font: 600 12px/1.5 var(--mono);
+  }
+  .copy-btn:hover { background: rgba(245, 239, 228, .09); border-color: rgba(245, 239, 228, .5); }
+  .copy-btn:focus-visible { outline: 2px solid #c7a46a; outline-offset: 3px; }
+  .copy-status { color: #c8beae; font-size: 12px; }
+  .result .plan { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+  .result .plan li {
+    counter-increment: step; position: relative; margin: 8px 0; padding-left: 25px;
+    color: #ded5c5; font-size: 13px; line-height: 1.65;
+  }
+  .result .plan li::before {
+    content: counter(step); position: absolute; left: 0; top: 1px;
+    width: 16px; height: 16px; border: 1px solid rgba(245, 239, 228, .25); border-radius: 50%;
+    color: #c7a46a; font: 600 9px/16px var(--mono); text-align: center;
+  }
+  .result .note { margin: 13px 0 0; padding-top: 12px; border-top: 1px solid rgba(245, 239, 228, .14); color: #bdb3a3; font-size: 12px; line-height: 1.6; }
+
+  .final {
+    padding: 28px 30px; border-radius: var(--radius);
+    background: var(--paper-2); border: 1px solid var(--line); box-shadow: var(--shadow);
+  }
+  .final .quote {
+    margin: 0; font-family: var(--serif); font-size: clamp(24px, 3vw, 35px); line-height: 1.4;
+    letter-spacing: -.015em; max-width: 900px;
+  }
+  .final .quote em { color: var(--green); font-style: normal; }
+  .final .foot { margin: 16px 0 0; color: var(--muted); font-size: 14px; max-width: 840px; }
+
+  .sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 22px; margin: 0; padding: 0; list-style: none; }
+  .sources a { display: inline-block; font-size: 14px; }
+  .sources span { display: block; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .sources li { padding: 11px 0; border-bottom: 1px solid rgba(216, 205, 189, .7); }
+  .boundary {
+    margin-top: 20px; padding: 13px 16px; border: 1px dashed var(--line); border-radius: 12px;
+    color: var(--muted); font-size: 12.5px; line-height: 1.7; background: rgba(255, 250, 241, .42);
+  }
+  footer {
+    margin-top: 40px; padding: 22px 0 36px; border-top: 1px solid var(--line);
+    color: var(--muted); font: 11.5px/1.7 var(--mono); letter-spacing: .02em;
+  }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; }
+
+  @media (max-width: 880px) {
+    .verdict-grid { grid-template-columns: 1fr; }
+    .findings { grid-template-columns: 1fr; }
+    .tempting-grid { grid-template-columns: 1fr; }
+    .p-card { grid-template-columns: 62px minmax(0, 1fr); }
+    .p-num { padding: 22px 0 0 18px; font-size: 30px; }
+    .p-body { padding: 22px 20px 22px 0; }
+    .choice-board { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .wrap { width: min(100% - 28px, 1120px); }
+    .masthead { padding-top: 36px; }
+    .masthead h1 { font-size: clamp(38px, 12vw, 58px); }
+    .big-card { padding: 23px 20px; }
+    .rule { padding: 22px 20px; }
+    .section { padding-top: 46px; }
+    .p-card { grid-template-columns: 1fr; }
+    .p-num { padding: 18px 20px 0; font-size: 26px; }
+    .p-body { padding: 0 20px 21px; }
+    .tri { grid-template-columns: 1fr; gap: 12px; }
+    .sources { grid-template-columns: 1fr; }
+    .final { padding: 23px 20px; }
+    .result { padding: 20px 18px; }
+    .withdraw { padding: 20px 18px; }
+    .correction { padding: 14px 15px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .choice-card { transition: none; }
+  }
+  @media print {
+    body { background: #fff; }
+    .toc, .choice-board, .copy-btn, .copy-status { display: none !important; }
+    .result { background: #fff; color: #000; border: 1px solid #999; box-shadow: none; }
+    .result .say, .result .plan li, .result .note { color: #000; background: transparent; }
+    .masthead h1 { font-size: 48px; }
+    .section { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="kicker"><span class="dot"></span> Research / decision brief · v2 · DSH 0.4.0-rc.2</div>
+    <h1>0.4 能借的，<br><em>比新概念少。</em></h1>
+    <p class="lede">一份给决策者的优先级简报。我重新按产品性质读了 0.4：我们做的是给企业管理者与独立高管的安静桌面幕僚，不是开发者工具箱。0.4 的新能力里，能直接改变默认产品的很少。</p>
+    <div class="meta">
+      <span class="status"><i></i>已定性 · 产品性质复核</span>
+      <span>基线：vendor/dsh = dsh-v0.4.0-rc.2</span>
+      <span>v2 · 2027-01-01</span>
+      <span>未改源码 · 未建卡</span>
+    </div>
+    <div class="correction">
+      <span class="tag">修正版 v2 · 前一版第一推荐已撤回</span>
+      <p>看到你的犹豫后，我重读了产品契约、DREAM 设计与 0.4 源码。上一版把 <code>auxiliary-model</code> 接 DREAM 排第一并不成立：<strong>它不减少现有代码，只新增任务模型配置面</strong>。现在的结论是：<strong>先不动，守住默认</strong>；唯一值得作为产品题验证的是 <code>session_recall</code> 的中文召回，而且先量测缺口，不先接引擎。</p>
+    </div>
+  </div>
+</header>
+
+<nav class="toc" aria-label="页内导航">
+  <div class="wrap">
+    <span class="toc-label">读这页</span>
+    <a href="#verdict">30 秒</a>
+    <a href="#cards">优先级</a>
+    <a href="#deep">深挖</a>
+    <a href="#tempting">不推荐</a>
+    <a href="#choose">选一条路</a>
+    <a href="#sources">材料</a>
+  </div>
+</nav>
+
+<main id="main">
+  <section class="section" id="verdict">
+    <div class="wrap verdict-grid">
+      <div class="big-card">
+        <div class="big-label">我的结论（修正后）</div>
+        <p class="big-text">现在最可靠的选择：<br>先不接。</p>
+        <div class="badges"><span class="badge warn">撤回上一版 P0</span><span class="badge good">本轮零代码动作</span><span class="badge">守住 D1–D3</span></div>
+        <p class="sub"><strong>不是不研究 0.4，而是不拿产品默认换“看起来新”的能力。</strong>0.4 真新增的 <code>auxiliary-model</code>、<code>session-search</code> + sqlite、<code>session-environment</code>、<code>progress-updates</code>，没有一项该直接改变默认产品。唯一与产品核心相接的是历史召回的中文质量；它是<strong>验证候选</strong>，不是立即实现。</p>
+        <ul class="chips" aria-label="已经借到的原生底座">
+          <li><strong>已经借到</strong></li>
+          <li>schedule 定时</li>
+          <li>skill provider</li>
+          <li>fs-sandbox</li>
+          <li>present</li>
+          <li>sessionQuery</li>
+          <li>tools.restrict</li>
+          <li>commandUi</li>
+          <li>客户端槽位</li>
+        </ul>
+      </div>
+      <aside class="rule" aria-label="我的排序标准">
+        <h3>我怎么排的</h3>
+        <p>不按概念有多新，也不按“上游有没有”。按这五件事：</p>
+        <ol>
+          <li>是否服务真实用户（高管 / 中文管理者）与默认产品性质</li>
+          <li>能否删现有代码，或改善一个可验证的产品结果</li>
+          <li>会不会新增默认设置、索引、外发或审批面</li>
+          <li>能不能少写<strong>未来</strong>的通用胶水</li>
+          <li>验证成本与可回退性</li>
+        </ol>
+        <div class="foot">所以：先不动；唯一验证候选是中文召回；<code>auxiliary-model</code> 只算新配置面，已撤回；框架能力不自动等于产品功能。</div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section" id="cards">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Priority ladder</span>
+        <h2>我脑子里的顺序</h2>
+        <p>只看这三张牌。第一张是现在，第二张是唯一条件候选，第三张是长期原则；每张牌下面都有证据，不必一次读完。</p>
+      </div>
+
+      <ol class="priority">
+        <li class="p-card p1">
+          <div class="p-num">01</div>
+          <div class="p-body">
+            <div class="badges"><span class="badge good">推荐 · 现在</span><span class="badge good">本轮零代码动作</span><span class="badge">守住 D1–D3</span></div>
+            <h3>先守住默认：这一轮不接 0.4 新功能</h3>
+            <p class="what">我们的默认产品是给企业管理者与独立高管的桌面幕僚台：安静、隐私优先、行动看板中心。0.4 的新默认多数是开发、编码、工作区能力，D1–D3 已经正确地把它们关在默认外；平台有新界面，也不等于产品需要。本仓的重量主要是自己的政策与状态，不是重复基础设施。</p>
+            <div class="tri">
+              <div><h4>买到什么</h4><p>默认行为、隐私、计费与审批不变；不把 0.4 的新变量带进默认产品。</p></div>
+              <div><h4>代价与边界</h4><p>有些 0.4 能力暂时不用；但大多数本来就不服务这个产品。不是拒绝以后采用，等真实用户需求出现再一次只验证一件事。</p></div>
+              <div><h4>为什么排第一</h4><p>先守住信任底盘，不靠版本号引入新功能。产品稳定比多用一个新原语更重要。</p></div>
+            </div>
+            <details class="evidence">
+              <summary>证据与边界</summary>
+              <div class="drawer">
+                <p><strong>产品是什么：</strong>“面向企业管理者与独立高管的桌面个人代理与隔离幕僚团”（<code>docs/contracts/product.md:5</code>）。P0 是静默运行，P1 是行动看板，P2 是隔离子代理，P3 是核验与单点记忆（同文件 <code>:7-33</code>）。</p>
+                <p><strong>默认产品主动隐藏开发者面：</strong>编程 preset、插件管理、终端/轨迹、权限切换、子智能体模型设置、Team、<code>session-environment</code>、<code>session-search-sqlite</code> 都在默认外（<code>docs/contracts/product.md:46-86,101-104</code>）。</p>
+                <p><strong>已定的边界：</strong>D1 标题固定 primary、D2 会话全文索引默认关闭、D3 多文件夹写根关闭；任务级辅助模型只在 power-user/高级配置（<code>notes/implemented/architecture/2027-01-01-cabinet-040-default-boundaries.md:13-18</code>）。本复核不建议为 0.4 改这些默认。</p>
+                <p class="src">完整产品适配分析：<a href="270101-dsh-040-product-fit-review.md">产品性质红队复核</a>。</p>
+              </div>
+            </details>
+          </div>
+        </li>
+
+        <li class="p-card p2">
+          <div class="p-num">02</div>
+          <div class="p-body">
+            <div class="badges"><span class="badge gold">唯一产品级验证候选</span><span class="badge gold">先量缺口</span><span class="badge">条件性，不是立即实现</span></div>
+            <h3>有真实中文召回痛点时，才验证 <code>session_recall</code> 换 <code>session-search</code></h3>
+            <p class="what">跨会话召回是产品 P1 的明确能力。目标用户是中文管理者；当前实现为了中文维护了一段有界 CJK fallback（约 150 行，最多 48 个会话 / 8 秒），因为旧 FTS 的 <code>unicode61</code> 不匹配任意中文子串。0.4 的 <code>session-search</code> 有 trigram + CJK bigram 与高亮；但它不是直接替换：新命中缺 <code>header</code>/<code>agentPreset</code>/<code>origin</code>，要补 header map + allowlist、保留污点/密级/归档分类，还要重开 D2、决定索引字段（thinking / tool-result / warmup）、处置旧 FTS 与测试。<strong>净代码收益不成立，价值只在召回质量。</strong></p>
+            <div class="tri">
+              <div><h4>买到什么</h4><p>可能改善较早、较久、非最近会话的中文召回；检索结果有高亮，行为可更像“找得到”。</p></div>
+              <div><h4>代价与边界</h4><p>新的敏感副本/索引、D2 重开、安全适配、测试与迁移；可能并不减少索引数。没有真实缺口就不值。</p></div>
+              <div><h4>先做什么</h4><p>先量测现状缺口：真实中文查询集的漏检、截断与失败。没有可重复的缺口就维持现状，不接引擎。</p></div>
+            </div>
+            <details class="evidence">
+              <summary>为什么不是“删 150 行”的减重题</summary>
+              <div class="drawer">
+                <p><strong>它确实是产品级候选：</strong>目标用户是中文管理者（<code>docs/contracts/product.md:5</code>）；跨会话召回是 P1 的核心能力（同文件 <code>:20</code>）。新引擎的 trigram/CJK 分词与高亮直接针对旧 FTS 的中文短板。</p>
+                <p><strong>但约 150 行不是净删：</strong>header map、allowlist、分类/污点适配、索引配置与测试都会新增；旧 <code>session-query-sqlite</code> 要从 <code>openAt: first-search</code> 改回 <code>never</code> 才能避免两份索引。新索引默认还会把 thinking 纳入；要维持现有召回范围与隐私姿态，必须显式配置（<code>indexThinking:false</code>、<code>indexToolResults:true</code>、<code>warmup:false</code>，或按产品决定反过来）。</p>
+                <p><strong>继续条件（缺一即停）：</strong>① 真实中文查询集能证明现行缺口；② 产品 owner 明确接受“为召回启用本地派生索引”并重开 D2；③ header map + allowlist 失败关闭，保留密级/污点/归档过滤与污点传播；④ 旧 FTS 能退役，只有一份敏感副本；⑤ 同查询集召回质量显著优于现状。</p>
+                <p class="src">详见 <a href="270101-dsh-040-product-fit-review.md">产品性质红队复核 §4</a>；<a href="270101-dsh-040-feature-delta.md">功能增量 §2.2</a>。</p>
+              </div>
+            </details>
+          </div>
+        </li>
+
+        <li class="p-card p3">
+          <div class="p-num">03</div>
+          <div class="p-body">
+            <div class="badges"><span class="badge">长期原则</span><span class="badge">零迁移</span><span class="badge">产品 / 框架 / 开发者分开</span></div>
+            <h3>新产品用原生 seam；但产品、框架作者、开发者要分开</h3>
+            <p class="what">以后每个新增能力先问：它是<strong>产品用户</strong>要的，是<strong>应用框架作者</strong>（伴生插件、蓝图包）要的，还是<strong>开发/维护者</strong>要的？产品用户要安静、可信的记忆/核验、少而准的审批；框架作者可以在自己的伴生插件里用任务槽、插件设置座、<code>code.viewer</code>、输入触发器；开发/维护者才用插件管理器、Workspace 编辑、Typert、Team。通用机制优先用 DSH 原生 seam，领域政策/状态留 core；但不能因为“上游有”就接。</p>
+            <div class="tri">
+              <div><h4>买到什么</h4><p>不再给新手功能造第二套 Markdown、设置页、模型选择器、代码查看器或命令系统；框架扩展有更多原生接口可用。</p></div>
+              <div><h4>代价与边界</h4><p>不是把现有代码重写一遍；MarkdownSafe、CodePre、sessionQuery 与四套协调器都保留。默认产品仍是安静幕僚台。</p></div>
+              <div><h4>为什么排第三</h4><p>这是未来纪律，不产生本轮产品结果；先守住默认、再量清召回缺口。</p></div>
+            </div>
+            <details class="evidence">
+              <summary>这是哪一种“应用框架”</summary>
+              <div class="drawer">
+                <p>本仓确有 L0–L4 的定制阶梯：L0 对话养成、L1 声明式蓝图包、L2 开发者/高级用户 Profile Overlay、L3 外部 MCP 与伴生 Cordis 插件、L4 改核（<code>docs/guides/companion-extension-cookbook.md:9-13</code>）。这是扩展阶梯，不是默认产品要暴露全部 DSH 开发面的理由。</p>
+                <p>D1–D3 与默认隐藏开发者面仍是硬约束；新的框架能力应先在伴生/power-user 层验证，再决定是否进入默认。</p>
+                <p class="src">见 <a href="270101-dsh-040-product-fit-review.md">产品性质红队复核 §2、§5、§7</a>。</p>
+              </div>
+            </details>
+          </div>
+        </li>
+      </ol>
+
+      <div class="withdraw">
+        <h3>已撤回：为什么 <code>auxiliary-model</code> 不再是 P0</h3>
+        <p>它是 0.4 真新增，但技术存在不等于产品优先级。<code>AuxiliaryModel.bindSlot</code> 需要任务自己的 preference row；<code>resolve(primary)</code> 只选 route、不替你找 primary——DREAM 的三级主路由链仍要保留；DREAM 的 lease、stage、校验、staging、回滚全不能删。最多能替换 <code>planDreamConsolidation</code> 里约 7 行最低推理配置，代价是新增声明、配置面、依赖与测试。</p>
+        <p>而且任务设置页位于默认关闭的插件管理器里；普通用户在默认 <code>primary</code> 下什么也感觉不到，高级用户得到的反而是“可以把记忆送去另一个提供方”的新信任面。D1 连标题都固定 primary，DREAM 输入更敏感。<strong>结论：仅新配置面，不是真实减薄；等产品明确要任务级模型选择时再谈。</strong></p>
+        <p class="src">详见 <a href="270101-dsh-040-product-fit-review.md">产品性质红队复核 §3</a>；<a href="270101-dsh-040-borrow-map.md">自研重叠审计 §2.4</a>。</p>
+      </div>
+
+      <div class="borrowed">
+        <strong>先记在“先别急”的候补：</strong>
+        <span>原生 schedule 的 source delivery（既有原生能力，可能减薄例程/收件箱胶水；不是 0.4 新能力）</span>
+        <span>·</span>
+        <span>无 citation 的新 Markdown 面 / <code>FailureNotice</code> / <code>code.viewer</code>（只用于未来新面）</span>
+        <span>·</span>
+        <span><code>rdrBtn</code> → <code>NButton</code>、DREAM 冲突 diff → <code>NDiffBlock</code>（小额清理）</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="deep">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">What I found underneath</span>
+        <h2>深挖之后，四个判断</h2>
+        <p>不是按功能名排，而是先看我们是什么，再看 0.4 是什么，最后看哪条业务线真的被改变。</p>
+      </div>
+      <div class="findings">
+        <article class="finding">
+          <span class="tag">Fact 01</span>
+          <h3>先看我们是什么：高管桌面幕僚，不是开发者工具箱。</h3>
+          <p>产品合同把本仓定义为“面向企业管理者与独立高管的桌面个人代理与隔离幕僚团”（<code>docs/contracts/product.md:5</code>）：静默运行、行动看板、隔离子代理、核验与单点记忆才是初心（<code>:7-33</code>）。默认产品主动隐藏编程 preset、插件管理、终端/轨迹、权限切换、子智能体模型设置、Team、<code>session-environment</code> 与 <code>session-search-sqlite</code>。</p>
+          <p>“应用框架”是本仓的扩展阶梯（L0–L4）：L2 是开发者/高级用户的 Profile Overlay，L3 是外部 MCP 与伴生插件。它不是让默认产品暴露全部 DSH 开发面的理由。</p>
+          <p class="small">所以：0.4 的框架能力，不能自动当成产品功能。</p>
+        </article>
+
+        <article class="finding">
+          <span class="tag">Fact 02</span>
+          <h3>0.4 的新概念，比新能力多；新能力里又大多不是产品功能。</h3>
+          <p>升级指南和包名很多，但真正新增的运行时原语只有 <code>auxiliary-model</code>、<code>session-search</code> + <code>session-search-sqlite</code>、<code>session-environment</code>、<code>progress-updates</code> 这五项。</p>
+          <p><code>client-commands</code>、<code>client-input-trigger</code>、<code>ui-code-viewer</code>、<code>ui-worktree</code>、<code>util-text-*</code> 多数是拆分或抽取；<code>typert-generator</code> 在 0.3 已有；<code>MarkdownText</code>、<code>openFile</code> 行号、<code>omitHtml</code>、CJK 标点也早已存在。</p>
+          <p class="small">这五项里，<code>session-environment</code> 已被 D3 明确挡住；<code>progress-updates</code> 只是一句提示词；真正与产品核心能力相接的只有历史召回。</p>
+        </article>
+
+        <article class="finding">
+          <span class="tag">Fact 03</span>
+          <h3>唯一与产品核心相接的是中文历史召回；但它是产品/安全题，不是减重题。</h3>
+          <p>跨会话召回是产品 P1 的明确能力（<code>docs/contracts/product.md:20</code>），目标用户是中文管理者。当前 <code>session_recall</code> 为了中文维护有界 fallback（约 150 行，最多 48 个候选会话 / 8 秒）。新引擎有 trigram + CJK bigram 与高亮，能直接针对这个短板。</p>
+          <p>但它不直接替换：新命中缺 <code>header</code>，需要 header map + allowlist + 原分类/污点适配；要重开 D2、配置索引字段、处置旧 FTS 与测试，净代码收益不成立。它的价值只在召回质量。</p>
+          <p class="small">所以：先量测真实中文查询的缺口，再决定是否验证；没有缺口就维持现状。</p>
+        </article>
+
+        <article class="finding">
+          <span class="tag">Fact 04</span>
+          <h3>滚动迭代：缺的是更准的输入、审批与验证，不是更多功能。</h3>
+          <p>DREAM 的 lease/staging/校验/回滚、growth 的提案状态机、routine 的声明式定义/单飞/收件箱、dispatch 的账本/防自激/污点、<code>checks/eval</code> 都还在本仓。0.4 给的是检索、模型选择、进度叙述的零件，不给跨会话循环或验收门。</p>
+          <p>对这个产品，信任来自“记忆不乱、召回有据、数字可复算、审批不打扰”；更多模型选择、索引或任务板会增加认知与信任面，未必增加价值。</p>
+          <p class="small">所以：采用策略要服务这条主线，而不是让产品去适配 0.4 的新原语。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="tempting">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Do not borrow — yet</span>
+        <h2>看起来很美，但现在不该借</h2>
+        <p>点开任意一条看原因。第一条就是我撤回的前一版推荐；其余来自这次深挖里真实遇到的名字。</p>
+      </div>
+      <div class="tempting-grid">
+        <details class="tempting">
+          <summary>把 <code>auxiliary-model</code> 接进 DREAM / 记忆巩固</summary>
+          <div class="why">
+            <p>它是 0.4 真新增、低风险，但不减现有代码：DREAM 三级主路由仍需提供 primary，最多替换约 7 行最低推理配置。任务设置页在默认关闭的插件管理器里，普通用户看不到；开放另一个提供方只新增信任面。</p>
+            <p class="src">只有产品明确要任务级模型选择时再谈；前一版 P0 已撤回。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>把 <code>session-search</code> 当成“删 150 行”的轻量替换</summary>
+          <div class="why">
+            <p>它是唯一值得验证的中文召回候选，但不是净减重：header map、allowlist、分类/污点适配、索引配置与测试都要补；还可能新增敏感副本、重开 D2、替换或退役旧 FTS。唯一价值是召回质量。</p>
+            <p class="src">可以先量缺口，再决定是否验证；不是直接替换。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>用 <code>MarkdownText</code> 重写 Reader</summary>
+          <div class="why">
+            <p>citation 的原始 locator、<code>validLocal</code> 白名单、远程图片抑制、<code>data-dsha-md-cite</code> 探针与测试资产无法一起搬走；<code>CodePre</code> 的逐行高亮同样没有原生等价物。</p>
+            <p class="src">UI 专项复核的结论是保留；原生只用于无 citation 的新表面。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>打开 <code>session-environment</code> / 原生 Workspace 多文件夹</summary>
+          <div class="why">
+            <p>它把附加文件夹注册给跟随同一环境的全部会话，是 Workspace 级别，不是本仓按席位 <code>authorizedDirs</code> 的三档隔离（D3）；本仓也尚未持久化 <code>workspaceId</code>。</p>
+            <p class="src">需要先做身份与授权重设计，不能单点打开。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>把 <code>progress-updates</code> 默认挂到所有席位</summary>
+          <div class="why">
+            <p>它只有一条 system prompt，不注册工具/事件/状态；与 Cabinet 的 L0 “250 字符硬上限、先作答不问卷”可能冲突。它不能替代 routine 状态或 DREAM staging。</p>
+            <p class="src">只适合未来独立的长任务/例程模式做 UX 增强。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>用 Typert 重写手写路由契约</summary>
+          <div class="why">
+            <p><code>typert-generator</code> 在 0.3 已存在；客户端 type-only 镜像是已写明的依赖面决定；现有 19 条 <code>/api/cabinet.*</code> 路由有认证围栏与领域校验。</p>
+            <p class="src">当前不推荐；未来新增 RPC 可以单点验证，不要为它重写存量。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>用 <code>agent-team</code>/fork 补席位组织或事项续接</summary>
+          <div class="why">
+            <p>Team 是同一子代理树的共享任务板/共享文件系统；fork 复制源会话历史并可能锁 preset。两者都与本仓逐席密级、干净 brief、污点继承的设计相反。</p>
+            <p class="src">本仓已关闭 <code>ui-agent-team</code>；dispatch 继续用 spawn。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>用 <code>SettingsForm</code> 套 Cabinet 自有表单</summary>
+          <div class="why">
+            <p>原生表单绑定 DSH settings scope 与 staged-edit；本仓 <code>cabinet.yaml</code>/<code>routines.json</code> 是自有状态与乐观锁，语义不同。</p>
+            <p class="src">新 DSH 设置页可用；Cabinet 表单不直接套。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>把 plugin-manager 当无人值守的迭代安装器</summary>
+          <div class="why">
+            <p><code>ui-plugin-manager</code> 默认被 Cabinet 关闭；每个 action 需要 <code>danger-full-access</code>/审批；官方推荐链排除第三方 registry。它不是自动安装通道。</p>
+            <p class="src">适合 power-user/伴生扩展的手动安装，不是自迭代循环。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>依赖新的 0644 文本文件默认权限</summary>
+          <div class="why">
+            <p>0.4 把 POSIX 新文本文件从 0600 改为 0644，方向相反。本仓若依赖 owner-only，仍需自己的原子写/私有目录/umask 保证。</p>
+            <p class="src">这是风险台账，不是借力机会。</p>
+          </div>
+        </details>
+        <details class="tempting">
+          <summary>用 <code>JobRegistry.detach</code>/<code>AgentHandle</code> 来“接住”长期任务</summary>
+          <div class="why">
+            <p>本仓目前不是 job 生产者；裸 Agent 会绕过席位绑定、轮转、污点与审计。它们只在未来新增非席位维护代理/长任务时才有意义。</p>
+            <p class="src">先别为了概念接入。</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="choose">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Your call</span>
+        <h2>下一步，你只需要选一条</h2>
+        <p>点击只是帮你把话说明白，不会改任何文件、配置或默认。复制那句“你可以这样对我说”，下次直接发给我就行。</p>
+      </div>
+      <div class="choice-board" role="group" aria-label="选择下一步">
+        <button class="choice-card recommended" type="button" data-choice="hold" aria-pressed="true">
+          <span class="choice-tag">推荐 · 现在</span>
+          <span class="choice-title">先不动，守住默认</span>
+          <span class="choice-sub">不为 0.4 新功能改产品默认；研究留着。除非出现真实用户需求。</span>
+        </button>
+        <button class="choice-card" type="button" data-choice="recall" aria-pressed="false">
+          <span class="choice-tag">选项 · 只量缺口</span>
+          <span class="choice-title">只研究中文历史召回</span>
+          <span class="choice-sub">先量现有 session_recall 的漏检/截断；有缺口才评估 session-search，不直接改默认。</span>
+        </button>
+        <button class="choice-card" type="button" data-choice="principle" aria-pressed="false">
+          <span class="choice-tag">选项 · 只立规矩</span>
+          <span class="choice-title">只把长期原则定下来</span>
+          <span class="choice-sub">产品、框架作者、开发者分开；新产品通用机制用原生 seam，现有安全域保留。</span>
+        </button>
+      </div>
+      <div class="result" aria-live="polite" id="choice-result">
+        <div class="result-label">你的下一步</div>
+        <h3 id="result-title">先不动，守住默认（推荐）</h3>
+        <p class="say" id="result-say">先不动，守住当前的 D1–D3 和默认边界；不为 0.4 新功能改产品默认。把研究留着；除非出现明确的用户需求，否则不要为版本号引入新功能。</p>
+        <div class="actions">
+          <button class="copy-btn" type="button" id="copy-say">复制这句话</button>
+          <span class="copy-status" id="copy-status">选一条路再复制也可以</span>
+        </div>
+        <ul class="plan" id="result-plan">
+          <li>保持现状：不改代码、不改默认、不建卡、不新增索引或任务槽。</li>
+          <li>如果后续出现明确产品需求，先从验证队列第一项（中文历史召回）量缺口开始；没有缺口就不接。</li>
+          <li>新代码继续按 native-first 原则审查；框架能力只放伴生/power-user，不进默认产品。</li>
+        </ul>
+        <p class="note">这只是研究建议的导航，不会触发任何操作。需要我先立卡/改源码时，请明确点名；我会按仓规来。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="recommend">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">If only one</span>
+        <h2>如果只能选一个</h2>
+      </div>
+      <div class="final">
+        <p class="quote"><em>先不动</em>。这一轮不为 DSH 0.4 新功能改产品默认。</p>
+        <p class="foot">如果一定要给一个验证额度，给 <code>session_recall</code> 的中文召回；第一步是量测现有缺口，不是接引擎。它需要重开 D2、补安全适配与索引决策，而且价值是召回质量，不是净删代码。<code>auxiliary-model</code> 已撤回：它不删 DREAM 机制，只新增一个任务模型配置面；默认 <code>primary</code> 时普通用户看不到变化。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="sources">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Receipts</span>
+        <h2>想继续深挖，读这些</h2>
+        <p>本页是阅读/决策视图；证据、行号、未验证项都在下面的材料里。</p>
+      </div>
+      <ul class="sources">
+        <li><a href="README.md">研究题名页</a><span>问题、消费者、六份材料入口</span></li>
+        <li><a href="270101-dsh-040-product-fit-review.md">产品性质红队复核</a><span>对上一版推荐的裁决、product-fit 与修正优先级</span></li>
+        <li><a href="270101-dsh-040-lightening-options.md">汇总：候选方向与不借清单</a><span>按产品性质重排后的完整结论</span></li>
+        <li><a href="270101-dsh-040-feature-delta.md">功能增量</a><span>0.3 → 0.4 的真新增 / 拆包 / 迁移</span></li>
+        <li><a href="270101-dsh-040-borrow-map.md">自研重叠审计</a><span>逐域判定、已借底座、不借边界</span></li>
+        <li><a href="270101-dsh-040-extension-and-iteration.md">扩展与迭代</a><span>扩展面、滚动迭代零件、四套协调器判断</span></li>
+        <li><a href="270101-dsh-040-ui-primitive-borrow.md">UI 原语专项</a><span>Markdown/CodePre/原生组件替换面的深审</span></li>
+      </ul>
+      <div class="boundary"><strong>边界：</strong>本页基于 vendor/dsh = dsh-v0.4.0-rc.2 与仓库源码的静态研究；未启动 0.4 运行态、未做行为回归。这里是研究建议，不是已经验证的实现承诺。真正的运行时结论要在你点名后按仓规立卡、做窄证据验证。</div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>DSH 0.4 借力 · 决策简报 v2</span>
+    <span>只读研究 · 2027-01-01 · 未改源码 · 未建卡</span>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var copy = {
+      hold: {
+        title: '先不动，守住默认（推荐）',
+        say: '先不动，守住当前的 D1–D3 和默认边界；不为 0.4 新功能改产品默认。把研究留着；除非出现明确的用户需求，否则不要为版本号引入新功能。',
+        plan: [
+          '保持现状：不改代码、不改默认、不建卡、不新增索引或任务槽。',
+          '如果后续出现明确产品需求，先从验证队列第一项（中文历史召回）量缺口开始；没有缺口就不接。',
+          '新代码继续按 native-first 原则审查；框架能力只放伴生/power-user，不进默认产品。'
+        ]
+      },
+      recall: {
+        title: '只研究中文历史召回',
+        say: '我想只看 session_recall 换 session-search 的账：先量测现有中文查询的漏检、截断与失败；没有可重复的缺口就停止。如果有缺口，再做只读/隔离评估，明确 header/分类适配、重开 D2 的索引与隐私成本；不要直接改产品默认。',
+        plan: [
+          '先量测现状缺口：用真实中文查询集对比当前 session_recall 的命中、漏检与截断，而不是只用合成查询。',
+          '没有可重复的缺口就停止；不要为了“能用新引擎”而接索引。',
+          '有缺口再做只读/隔离评估：header map + allowlist + 污点/密级/归档分类不丢；重开 D2、indexThinking/indexToolResults/warmup 的配置与隐私成本；旧 FTS 能否退役。',
+          '只交评估，不改产品默认；是否采用由你拍板。'
+        ]
+      },
+      principle: {
+        title: '只把长期原则定下来',
+        say: '把“产品用户、框架作者、开发者分开；新代码通用机制优先用 DSH 原生接口，领域政策/状态留 core；不重写现有安全域”定成后续默认原则；先不改任何代码或默认。',
+        plan: [
+          '把这条原则记在后续卡/文档的约定里（现在不建卡、不改代码）。',
+          '每个新功能先问：它服务产品用户、框架作者还是开发/维护者？通用机制优先找 DSH 原生 seam。',
+          '现有 MarkdownSafe、CodePre、sessionQuery 与四套协调器视为安全域，不因“能借”而重写；新框架能力先放伴生/power-user。'
+        ]
+      }
+    };
+
+    var buttons = Array.prototype.slice.call(document.querySelectorAll('.choice-card'));
+    var title = document.getElementById('result-title');
+    var say = document.getElementById('result-say');
+    var plan = document.getElementById('result-plan');
+    var status = document.getElementById('copy-status');
+    var copyBtn = document.getElementById('copy-say');
+    var current = 'hold';
+
+    function render(choice) {
+      var item = copy[choice];
+      if (!item) return;
+      current = choice;
+      title.textContent = item.title;
+      say.textContent = item.say;
+      while (plan.firstChild) plan.removeChild(plan.firstChild);
+      item.plan.forEach(function (line) {
+        var li = document.createElement('li');
+        li.textContent = line;
+        plan.appendChild(li);
+      });
+      buttons.forEach(function (btn) {
+        var selected = btn.getAttribute('data-choice') === choice;
+        btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      });
+      status.textContent = '选一条路再复制也可以';
+    }
+
+    buttons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        render(btn.getAttribute('data-choice'));
+      });
+    });
+
+    function fallbackSelect() {
+      var range = document.createRange();
+      range.selectNodeContents(say);
+      var selection = window.getSelection();
+      if (!selection) return false;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return true;
+    }
+
+    copyBtn.addEventListener('click', function () {
+      var text = say.textContent || '';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          status.textContent = '已复制，直接发给我即可';
+        }).catch(function () {
+          status.textContent = fallbackSelect() ? '已选中，请手动复制' : '浏览器不允许复制，请手动选中这句话';
+        });
+      } else {
+        status.textContent = fallbackSelect() ? '已选中，请手动复制' : '浏览器不允许复制，请手动选中这句话';
+      }
+    });
+
+    render(current);
+  })();
+</script>
+<noscript>
+  <div class="wrap" style="padding-bottom:30px">
+    <div class="boundary">当前浏览器未运行脚本。默认推荐是「先不动，守住默认」。页面上的优先级、证据和选择文案仍然完整可读。</div>
+  </div>
+</noscript>
+</body>
+</html>

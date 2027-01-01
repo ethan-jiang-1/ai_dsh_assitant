@@ -101,7 +101,7 @@
 - **三轴 + 相反证据 + 升维**：`## 修好定义` 须逐条回答值域、表示、时序、相反证据与「为什么更高一层行不通」（`M7`/`M9` 不得豁免时序）；元测试须见过红且判据独立于被测实现清单；基线豁免逐条写理由。
 - **构造防呆**：SSOT 单源、编译期穷尽、Fail-Closed + 单遍归一化、不变量优先。
 - **测试资产纪律**：禁按轮次堆叠 `roundN-*` 文件或以 `BUG-` 开头的 `it()` 标题（`asset-discipline` 棘轮冻结）。
-- **高危面 fresh-context 对抗复核**：触及安全/IFC、知识、核验、状态协调器、`host-fs-gateway`、跨表面状态或 P0/P1 修复时，提交前运行 [`commit-adversarial-review`](../.agents/skills/commit-adversarial-review/SKILL.md) 4 枪证伪并附 `Adversarial-Review:` trailer（`src/` 与 `tests/` 同改附 `Contract:`，≥3 个代码文件附 `Card:`；`commit-evidence` 在 pre-push/CI 校验）。
+- **高危面 fresh-context 对抗复核**：触及安全/IFC、知识、核验、状态协调器、`host-fs-gateway`、跨表面状态或 P0/P1 修复时，提交前运行 [`commit-adversarial-review`](../.agents/skills/commit-adversarial-review/SKILL.md) 4 枪证伪并附 `Adversarial-Review:` trailer（`src/` 与 `tests/` 同改附 `Contract:`，≥3 个代码文件附 `Card:`；`install-hooks` 的 `commit-msg` 在提交时先校验同一组 trailer，ratchet 基线仍由 `commit-evidence` 在 pre-push/CI 校验）。
 - **E2E 下沉优先**：能落 core/host/client/in-process boot 的断言不留在 CDP；冷启动前走 `waitForAppInteractive()`；页面挂四条零（无 4xx/5xx、无未捕获异常、无未处理 Promise、无 console 报错）；`source: e2e` 连续两轮无真 bug 或误报过半即停。
 
 ---

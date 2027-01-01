@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Optional, reversible Git `pre-commit` & `pre-push` hook installer (`pnpm install-hooks`).
+ * Optional, reversible Git `pre-commit`, `commit-msg` & `pre-push` hook installer (`pnpm install-hooks`).
  *
  * Usage:
  *   pnpm install-hooks -- --install [--force] [--git-dir <dir>]
@@ -13,6 +13,12 @@
  *   3. Runs `git diff --cached --check` to catch whitespace/conflict markers.
  *   4. Runs fast staged `oxlint --config .oxlintrc.staged.json --fix` on staged TS/TSX/MTS/CTS files
  *      outside `vendor/` (up to 2 passes) and re-stages auto-fixed files via `git add --`.
+ *
+ * `commit-msg` behavior:
+ *   1. Honors `CABINET_SKIP_COMMIT_MSG_HOOK=1` as an explicit bypass.
+ *   2. Sources the dev env and runs `tools/maintenance/commit-evidence-msg.ts` against the pending
+ *      message and staged files, so high-risk / Contract / Card trailer problems fail at commit
+ *      time instead of only at pre-push.
  *
  * `pre-push` behavior:
  *   1. Honors `CABINET_SKIP_PRE_PUSH_HOOK=1` as an explicit bypass.
@@ -195,6 +201,30 @@ fi
 }
 
 /**
+ * Render the bash script written to `.git/hooks/commit-msg`.
+ */
+export function renderCommitMsgHook(): string {
+  return `#!/usr/bin/env bash
+${MANAGED_HOOK_MARKER}
+set -eu
+
+if [ "\${CABINET_SKIP_COMMIT_MSG_HOOK:-0}" = "1" ]; then
+  echo "[commit-msg] skipped because CABINET_SKIP_COMMIT_MSG_HOOK=1"
+  exit 0
+fi
+
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$root"
+
+# Node floor: adopt the repo's Node 24 before invoking the TypeScript entrypoint.
+# shellcheck source=tools/dev/env.sh
+. tools/dev/env.sh
+
+node tools/maintenance/commit-evidence-msg.ts "$1"
+`
+}
+
+/**
  * Render the bash script written to `.git/hooks/pre-push`.
  *
  * Bash, not POSIX sh: the hook sources `tools/dev/env.sh` so a push from a non-interactive shell
@@ -296,6 +326,8 @@ export interface HookTargetOptions {
   readonly force?: boolean
 }
 
+type ManagedHookName = 'pre-commit' | 'commit-msg' | 'pre-push'
+
 function isManagedOrLegacyHook(text: string): boolean {
   return text.includes(MANAGED_HOOK_MARKER) || text.includes(LEGACY_MANAGED_HOOK_MARKER)
 }
@@ -333,7 +365,7 @@ export interface HookStatus {
   readonly executable: boolean
 }
 
-function checkManagedHook(hookName: 'pre-commit' | 'pre-push', options: HookTargetOptions = {}): HookStatus {
+function checkManagedHook(hookName: ManagedHookName, options: HookTargetOptions = {}): HookStatus {
   const hooksDir = resolveHooksDir(options)
   const hookPath = join(hooksDir, hookName)
   if (!existsSync(hookPath)) {
@@ -354,7 +386,7 @@ function checkManagedHook(hookName: 'pre-commit' | 'pre-push', options: HookTarg
 }
 
 function installManagedHook(
-  hookName: 'pre-commit' | 'pre-push',
+  hookName: ManagedHookName,
   render: () => string,
   options: HookTargetOptions = {},
 ): { readonly status: 'installed' | 'refused-unmanaged'; readonly path: string; readonly overwritten: boolean } {
@@ -374,7 +406,7 @@ function installManagedHook(
 }
 
 function uninstallManagedHook(
-  hookName: 'pre-commit' | 'pre-push',
+  hookName: ManagedHookName,
   options: HookTargetOptions = {},
 ): { readonly status: 'removed' | 'absent' | 'refused-unmanaged'; readonly path: string } {
   const hooksDir = resolveHooksDir(options)
@@ -430,6 +462,27 @@ export function installPrePushHook(options: HookTargetOptions = {}): ReturnType<
  */
 export function uninstallPrePushHook(options: HookTargetOptions = {}): ReturnType<typeof uninstallManagedHook> {
   return uninstallManagedHook('pre-push', options)
+}
+
+/**
+ * Inspect whether the managed `commit-msg` hook is present and executable.
+ */
+export function checkCommitMsgHook(options: HookTargetOptions = {}): HookStatus {
+  return checkManagedHook('commit-msg', options)
+}
+
+/**
+ * Install (or update) the managed `commit-msg` hook without silently overwriting foreign hooks.
+ */
+export function installCommitMsgHook(options: HookTargetOptions = {}): ReturnType<typeof installManagedHook> {
+  return installManagedHook('commit-msg', renderCommitMsgHook, options)
+}
+
+/**
+ * Uninstall the managed `commit-msg` hook (refusing foreign hooks unless `--force` is set).
+ */
+export function uninstallCommitMsgHook(options: HookTargetOptions = {}): ReturnType<typeof uninstallManagedHook> {
+  return uninstallManagedHook('commit-msg', options)
 }
 
 interface ParsedHookArgs {
@@ -488,7 +541,7 @@ function main(): void {
     ...(args.gitDir !== undefined ? { gitDir: args.gitDir } : {}),
     ...(args.force ? { force: true } : {}),
   }
-  const canUpgradeManaged = (hookName: 'pre-commit' | 'pre-push'): HookStatus => {
+  const canUpgradeManaged = (hookName: ManagedHookName): HookStatus => {
     const status = checkManagedHook(hookName, targetOpts)
     if (status.status !== 'unmanaged') return status
     const raw = readFileSync(status.path, 'utf8')
@@ -498,7 +551,7 @@ function main(): void {
   }
 
   if (args.uninstall) {
-    const statuses = [canUpgradeManaged('pre-commit'), canUpgradeManaged('pre-push')]
+    const statuses = [canUpgradeManaged('pre-commit'), canUpgradeManaged('commit-msg'), canUpgradeManaged('pre-push')]
     const blocked = statuses.find(s => s.status === 'unmanaged' && ! args.force)
     if (blocked !== undefined) {
       console.error(`install-hooks: refused to remove unmanaged hook at ${blocked.path} (pass --force to override)`)
@@ -506,6 +559,7 @@ function main(): void {
     }
     for (const res of [
       uninstallPreCommitHook(targetOpts),
+      uninstallCommitMsgHook(targetOpts),
       uninstallPrePushHook(targetOpts),
     ]) {
       console.log(`install-hooks: ${res.status} (${res.path})`)
@@ -514,7 +568,7 @@ function main(): void {
   }
 
   if (args.install) {
-    const statuses = [canUpgradeManaged('pre-commit'), canUpgradeManaged('pre-push')]
+    const statuses = [canUpgradeManaged('pre-commit'), canUpgradeManaged('commit-msg'), canUpgradeManaged('pre-push')]
     const blocked = statuses.find(s => s.status === 'unmanaged' && ! args.force)
     if (blocked !== undefined) {
       console.error(`install-hooks: refused to overwrite existing custom hook at ${blocked.path} (pass --force to replace)`)
@@ -522,6 +576,7 @@ function main(): void {
     }
     for (const res of [
       installPreCommitHook(targetOpts),
+      installCommitMsgHook(targetOpts),
       installPrePushHook(targetOpts),
     ]) {
       console.log(`install-hooks: ${res.status}${res.overwritten ? ' (updated)' : ''} -> ${res.path}`)
@@ -531,11 +586,13 @@ function main(): void {
 
   // Default action when neither --install nor --uninstall is supplied: non-mutating check.
   const preCommit = checkPreCommitHook(targetOpts)
+  const commitMsg = checkCommitMsgHook(targetOpts)
   const prePush = checkPrePushHook(targetOpts)
   console.log(`install-hooks: pre-commit hook status is "${preCommit.status}" (${preCommit.path})`)
+  console.log(`install-hooks: commit-msg hook status is "${commitMsg.status}" (${commitMsg.path})`)
   console.log(`install-hooks: pre-push hook status is "${prePush.status}" (${prePush.path})`)
   const bad = (s: HookStatus): boolean => s.status === 'not-executable' || s.status === 'unmanaged'
-  process.exit(bad(preCommit) || bad(prePush) ? 1 : 0)
+  process.exit(bad(preCommit) || bad(commitMsg) || bad(prePush) ? 1 : 0)
 }
 
 if (

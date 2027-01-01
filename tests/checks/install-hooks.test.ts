@@ -8,12 +8,15 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   MANAGED_HOOK_MARKER,
+  checkCommitMsgHook,
   checkPreCommitHook,
   checkPrePushHook,
   classifyChangedSurfaces,
+  installCommitMsgHook,
   installPreCommitHook,
   installPrePushHook,
   resolveHooksDir,
+  uninstallCommitMsgHook,
   uninstallPreCommitHook,
   uninstallPrePushHook,
 } from '../../tools/maintenance/install-hooks.ts'
@@ -289,7 +292,7 @@ describe('pre-commit hook lifecycle, CLI & sandbox execution', () => {
     expect(readFileSync(hookPath, 'utf8')).toContain(MANAGED_HOOK_MARKER)
   })
 
-  it('CLI --install, --check, and --uninstall manage both pre-commit and pre-push atomically', () => {
+  it('CLI --install, --check, and --uninstall manage pre-commit, commit-msg and pre-push atomically', () => {
     const fakeGitDir = makeTempDir('hooks-cli-gitdir-')
     const installer = join(REPO_ROOT, 'tools', 'maintenance', 'install-hooks.ts')
 
@@ -304,13 +307,16 @@ describe('pre-commit hook lifecycle, CLI & sandbox execution', () => {
     // --force replaces and --check succeeds
     execFileSync(process.execPath, [installer, '--install', '--force', '--git-dir', fakeGitDir], { encoding: 'utf8' })
     expect(existsSync(join(fakeGitDir, 'hooks', 'pre-commit'))).toBe(true)
+    expect(existsSync(join(fakeGitDir, 'hooks', 'commit-msg'))).toBe(true)
     expect(existsSync(join(fakeGitDir, 'hooks', 'pre-push'))).toBe(true)
     const checkOut = execFileSync(process.execPath, [installer, '--check', '--git-dir', fakeGitDir], { encoding: 'utf8' })
     expect(checkOut).toContain('pre-commit hook status is "installed"')
+    expect(checkOut).toContain('commit-msg hook status is "installed"')
     expect(checkOut).toContain('pre-push hook status is "installed"')
 
     execFileSync(process.execPath, [installer, '--uninstall', '--git-dir', fakeGitDir], { encoding: 'utf8' })
     expect(existsSync(join(fakeGitDir, 'hooks', 'pre-commit'))).toBe(false)
+    expect(existsSync(join(fakeGitDir, 'hooks', 'commit-msg'))).toBe(false)
     expect(existsSync(join(fakeGitDir, 'hooks', 'pre-push'))).toBe(false)
   })
 
@@ -389,5 +395,37 @@ exit 0
 
     expect(() => execFileSync('sh', [hookPath], { env: { ...env, VENDOR_DIRTY: '1' }, stdio: 'pipe' })).toThrow()
     expect(() => execFileSync('sh', [hookPath], { env: { ...env, VENDOR_BRANCH: '1' }, stdio: 'pipe' })).toThrow()
+  })
+})
+
+describe('commit-msg hook lifecycle & rendered hook', () => {
+  it('installs, inspects, refuses foreign overwrite without --force, and uninstalls commit-msg', () => {
+    const fakeRoot = makeTempDir('hooks-commit-msg-')
+    mkdirSync(join(fakeRoot, '.git', 'hooks'), { recursive: true })
+
+    expect(checkCommitMsgHook({ root: fakeRoot }).status).toBe('absent')
+    expect(installCommitMsgHook({ root: fakeRoot })).toMatchObject({ status: 'installed', overwritten: false })
+    expect(checkCommitMsgHook({ root: fakeRoot })).toMatchObject({ status: 'installed', executable: true })
+    expect(uninstallCommitMsgHook({ root: fakeRoot }).status).toBe('removed')
+    expect(checkCommitMsgHook({ root: fakeRoot }).status).toBe('absent')
+
+    const hookPath = join(fakeRoot, '.git', 'hooks', 'commit-msg')
+    writeFileSync(hookPath, '#!/usr/bin/env sh\necho custom commit-msg\n', { mode: 0o755 })
+    expect(checkCommitMsgHook({ root: fakeRoot }).status).toBe('unmanaged')
+    expect(installCommitMsgHook({ root: fakeRoot }).status).toBe('refused-unmanaged')
+    expect(uninstallCommitMsgHook({ root: fakeRoot }).status).toBe('refused-unmanaged')
+    expect(installCommitMsgHook({ root: fakeRoot, force: true }).status).toBe('installed')
+  })
+
+  it('sources the dev env and invokes commit-evidence-msg with the pending message file', () => {
+    const fakeRoot = makeTempDir('hooks-commit-msg-env-')
+    mkdirSync(join(fakeRoot, '.git', 'hooks'), { recursive: true })
+    symlinkSync(join(REPO_ROOT, 'tools'), join(fakeRoot, 'tools'))
+
+    const { path } = installCommitMsgHook({ root: fakeRoot })
+    const text = readFileSync(path, 'utf8')
+    expect(text.startsWith('#!/usr/bin/env bash')).toBe(true)
+    expect(text).toContain('. tools/dev/env.sh')
+    expect(text).toContain('commit-evidence-msg.ts "$1"')
   })
 })

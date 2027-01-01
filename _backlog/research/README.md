@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
 ## 收什么 / 不收什么

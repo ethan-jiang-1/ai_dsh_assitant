@@ -106,6 +106,14 @@ export interface EvidenceProblem {
   readonly message: string
 }
 
+/** Fields needed for commit-message shape checks (trailers/card), without ratchet blobs. */
+export interface CommitShapeEvidence {
+  readonly sha: string
+  readonly subject: string
+  readonly files: readonly string[]
+  readonly body: string
+}
+
 const REVIEW_TRAILER = /^Adversarial-Review:[ \t]*\S.*$/mu
 const CONTRACT_TRAILER = /^Contract:[ \t]*\S.*$/mu
 const CARD_TRAILER = /^Card:[ \t]*\S.*$/mu
@@ -140,12 +148,13 @@ export function ratchetBaselineGrowthInCommitProblems(commit: CommitEvidence): E
 }
 
 /**
- * The problems for one commit, or an empty list when it is compliant.
+ * The problems for one commit's message shape (trailers and backlog-card linkage), or an empty
+ * list when compliant. Shared by the pre-push checker and the earlier `commit-msg` hook.
  *
  * Pure over its input so the negative controls can drive it without a git repository.
  */
-export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[] {
-  const problems: EvidenceProblem[] = [...ratchetBaselineGrowthInCommitProblems(commit)]
+export function commitShapeEvidenceProblems(commit: CommitShapeEvidence): EvidenceProblem[] {
+  const problems: EvidenceProblem[] = []
   const touchedHighRisk = HIGH_RISK_SURFACE_RULES.filter(rule => commit.files.some(rule.match))
 
   if (touchedHighRisk.length > 0 && !REVIEW_TRAILER.test(commit.body)) {
@@ -155,7 +164,7 @@ export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[
       message:
         `touches high-risk surface(s) ${touchedHighRisk.map(rule => rule.id).join(', ')} without an `
         + '`Adversarial-Review: <decision changed / defects caught or risks dropped>` trailer — '
-        + 'run .agents/skills/commit-adversarial-review before pushing (docs/testing.md §五.3)',
+        + 'run .agents/skills/commit-adversarial-review before committing (docs/testing.md §五.3)',
     })
   }
 
@@ -185,4 +194,13 @@ export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[
     })
   }
   return problems
+}
+
+/**
+ * The problems for one commit, or an empty list when it is compliant.
+ *
+ * Pure over its input so the negative controls can drive it without a git repository.
+ */
+export function commitEvidenceProblems(commit: CommitEvidence): EvidenceProblem[] {
+  return [...ratchetBaselineGrowthInCommitProblems(commit), ...commitShapeEvidenceProblems(commit)]
 }

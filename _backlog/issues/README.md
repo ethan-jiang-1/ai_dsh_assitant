@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [270101-audit-remediation-eval-waiver-release.md](270101-audit-remediation-eval-waiver-release.md) | Task | 待落地 | 收口 eval acceptance 闭集、fail-open-ok 单调 allowlist 与陈旧 `_dist` 发布物 |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 

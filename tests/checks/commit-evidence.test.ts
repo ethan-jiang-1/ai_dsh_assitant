@@ -383,3 +383,36 @@ describe('full-range monotonic ratchet baseline enforcement (Probe 2)', () => {
     }
   })
 })
+
+describe('commit-msg hook entry point', () => {
+  it('blocks a high-risk staged file without a trailer and passes with one', () => {
+    const root = mkTmpDir('scratch/commit-evidence-msg')
+    const script = join(process.cwd(), 'tools', 'maintenance', 'commit-evidence-msg.ts')
+    const tsx = join(process.cwd(), 'node_modules', '.bin', 'tsx')
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      mkdirSync(join(root, 'packages', 'dsh-smart-assistant', 'src', 'host'), { recursive: true })
+      writeFileSync(join(root, 'packages', 'dsh-smart-assistant', 'src', 'host', 'host-fs-gateway.ts'), 'export {}\n', 'utf8')
+      execFileSync('git', ['add', '.'], { cwd: root })
+      const message = join(root, 'COMMIT_EDITMSG')
+      writeFileSync(message, 'fix: missing review\n', 'utf8')
+      let status = 0
+      let stderr = ''
+      try {
+        execFileSync(tsx, [script, message], { cwd: root, encoding: 'utf8', stdio: 'pipe' })
+      } catch (error) {
+        status = typeof (error as { status?: unknown }).status === 'number' ? (error as { status: number }).status : 1
+        const raw = (error as { stderr?: unknown }).stderr
+        stderr = typeof raw === 'string' ? raw : Buffer.isBuffer(raw) ? raw.toString('utf8') : ''
+      }
+      expect(status).toBe(1)
+      expect(stderr).toContain('[commit-msg]')
+      expect(stderr).toContain('Adversarial-Review:')
+
+      writeFileSync(message, 'fix: reviewed\n\nAdversarial-Review: reviewed the high-risk diff\n', 'utf8')
+      expect(() => execFileSync(tsx, [script, message], { cwd: root, encoding: 'utf8', stdio: 'pipe' })).not.toThrow()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

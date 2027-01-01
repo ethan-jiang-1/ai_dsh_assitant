@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引（L0 热窗�
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [270101-dsh-040-lightening-leverage](270101-dsh-040-lightening-leverage/README.md) | DSH 0.4 产品适配复核：撤回 `auxiliary-model` P0；先守住 D1–D3、本轮零代码动作；唯一产品级验证候选为 `session_recall` 中文召回（先量缺口）；含绿色决策页 v2（HTML）与产品性质红队复核；无产出卡 | 2027-01-01 |
 | [270101-dsh-040-surface-audit](270101-dsh-040-surface-audit/README.md) | DSH 0.4 升级后逐页审计与两轮补证：确认承诺待办假空、辅助模型 UI 与 D1 错位、`session-search`/`session-log` 隐藏成本、斜杠菜单假绿；产出卡 [270101-dsh-040-surface-audit.md](../settled_issues/270101-dsh-040-surface-audit.md) 已结，默认边界 Note [2027-01-01-cabinet-040-default-boundaries.md](../../../notes/implemented/architecture/2027-01-01-cabinet-040-default-boundaries.md) 已落地；含 `pnpm check` 235 文件 1955/1955、17/17、URL/dirty walk 与 live 3×3 证据 | 2027-01-01 |
 | [270101-dsh-040-upgrade-migration](270101-dsh-040-upgrade-migration/README.md) | DSH 0.3.0-rc.4→0.4.0-rc.2 升级取证与计划：检查宿主/客户端/组合/版本面；产出卡 [270101-upgrade-dsh-040-rc2.md](../settled_issues/270101-upgrade-dsh-040-rc2.md) 已结，迁移 Note [2027-01-01-dsh-040-migration-and-boundaries.md](../../../notes/implemented/architecture/2027-01-01-dsh-040-migration-and-boundaries.md) 已落地；含 D1–D3 主人拍板、D4 主目录限制与 D5 本地索引取舍 | 2027-01-01 |
 | [261231-ui-e2e-surface-audit](261231-ui-e2e-surface-audit/README.md) | UI 端到端逐页巡检三条确认发现 F1–F3 与验证层 T1/T3 已修；T2 归因宿主负载；三套改动单测 43 项、J1–J12 12/12、干净 walk 11 步、dirty walk 19 步、`check:quick` 与 `verify` 17/17 绿；完整 `pnpm check` 在 load 18–24 下 7 个无关超时已如实记录；实验与证据随题归档 | 2026-12-31 |

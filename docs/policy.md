@@ -1,6 +1,6 @@
 # 工程治理与 V2 精兵门禁（Policy）
 
-> 本仓沿用 DSH 工程纪律，以 **高价值精兵门禁（`pnpm verify`）** 守住物理边界、构建新鲜度、安全隔离与文档协作，搭配全仓类型感知静态检查 `pnpm lint`（`oxlint --type-aware --disable-nested-config` + `sonarjs` + `@stylistic`）、零克隆检查 `pnpm dup`（`jscpd`）与本地双速防线 `pnpm install-hooks`（`pre-commit` + `pre-push`），保持精简可维护，全部配备负例单测（[`tests/checks/v2-gates.test.ts`](../tests/checks/v2-gates.test.ts)）。
+> 本仓沿用 DSH 工程纪律，以 **高价值精兵门禁（`pnpm verify`）** 守住物理边界、构建新鲜度、安全隔离与文档协作，搭配全仓类型感知静态检查 `pnpm lint`（`oxlint --type-aware --disable-nested-config` + `sonarjs` + `@stylistic`）、零克隆检查 `pnpm dup`（`jscpd`）与本地双速防线 `pnpm install-hooks`（`pre-commit` + `commit-msg` + `pre-push`），保持精简可维护，全部配备负例单测（[`tests/checks/v2-gates.test.ts`](../tests/checks/v2-gates.test.ts)）。
 
 ## 一、V2 精兵门禁总表（共 16 项 + `wiring` 元门禁）
 
@@ -26,6 +26,8 @@
 外加 1 条元门禁（`wiring`）：确保 `checks/verify/verify-checks.ts` 导出的每个门禁核都被 `checks/verify/run.ts` 真实调用，绝无空转死门禁。日常质量底线同时由 `.oxlintrc.json`（`pnpm lint`）、`.oxlintrc.staged.json`（`pnpm install-hooks` 托管 `pre-commit`）与 `.jscpd.json`（`pnpm dup`）把守。
 
 > 棘轮治理：每条仍留存的 `file → fingerprint → count` 基线都必须有逐条 `_approvals: { reason, approver, expires }`；Gate 2 同时与 `HEAD` 及 `HEAD^` 比较，条目数只许下降，禁止通过重跑 generator 自行加额度。`fail-open-ok` inline 豁免除 `owner + approver + expires` 外，还必须逐条消耗 `checks/gates/fail-open-ok.allowlist.json` 的指纹额度；新增 inline 豁免不会自动获得额度，allowlist 只能下降。
+
+> **新基线 seed 两阶段：** 首次建立 `file → fingerprint → count` 基线时，seed 提交只建立数据文件，并由 Gate 2 的 `ratchetHistory` 强制它；不要把新路径同时加入 `RATCHET_BASELINE_PATHS`——`commit-evidence` 会把 0→N 的 legacy seed 判成基线增长。等 seed 提交进入 `origin/master` 后，再在后续提交把路径加入 `RATCHET_BASELINE_PATHS`，从此 commit-evidence 与 Gate 2 双重覆盖。`fail-open-ok.allowlist.json` 的 55 条 legacy seed 即按此迁移。
 
 ## 二、DSH 平台偏离与适配原则
 
