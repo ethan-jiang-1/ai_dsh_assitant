@@ -1,4 +1,4 @@
-# V2 Cabinet Core Composition & Security Baseline (`dsh-smart-assistant` 0.5.0)
+# V2 Cabinet Core Composition & Security Baseline (`dsh-smart-assistant` 0.6.0)
 #
 # Layer 1 of `dsh.bundle.patch` (`["./patches/cabinet-core.patch.yml", "./patches/executive-shell.patch.yml"]`):
 # - Host split: universal `cabinet-host` (bare package name, carries browser client half; Web + Headless)
@@ -6,7 +6,8 @@
 # - Three physically isolated capability tiers (`cabinet-general`, `cabinet-external`, `cabinet-sealed`)
 #   using ONLY packages inside DSH base/web-app release closure (zero experimental hard dependencies).
 # - Core product overrides AND security/config red-line overrides (`permission`,
-#   `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`) that MUST remain locked even when developer UI overlays
+#   `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `product-analytics`,
+#   `desktop-product-telemetry`, `session-environment`) that MUST remain locked even when developer UI overlays
 #   (`tools/dev/overlays/power-user.overlay.yml`) re-enable native UI chrome from `executive-shell.patch.yml`.
 # - Native `ui-sidebar` and `ui-workspace` stay ENABLED; never disable `ui-sidebar`.
 # - Every bare vendor override below is registered in `docs/contracts/product.md`.
@@ -88,8 +89,6 @@
           - id: delegation
             name: cordis:group
             group: true
-            isolate:
-              workflowEngine: true
             config:
               - id: tool-subagent
                 name: '@deepseek-ai/dsh-tool-subagent'
@@ -171,8 +170,6 @@
           - id: delegation
             name: cordis:group
             group: true
-            isolate:
-              workflowEngine: true
             config:
               - id: tool-subagent
                 name: '@deepseek-ai/dsh-tool-subagent'
@@ -247,8 +244,6 @@
           - id: delegation
             name: cordis:group
             group: true
-            isolate:
-              workflowEngine: true
             config:
               - id: tool-subagent
                 name: '@deepseek-ai/dsh-tool-subagent'
@@ -302,6 +297,12 @@
       process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').dshCachePath('cabinet', 'session-search.db')
     openAt: first-search
 
+# DSH 0.4 routes automatic titles through this preference row (default: shared auxiliary model).
+# Cabinet 0.3 used the Session's logged primary route; keep that route and billing boundary.
+- id: auxiliary-model-session-title
+  config:
+    model: primary
+
 # Ensure skill catalog publishes in headless / one-shot compositions as well.
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
@@ -354,6 +355,19 @@
   disabled: true
 
 - id: ui-cua
+  disabled: true
+
+# [SECURITY/PRIVACY RED-LINE] DSH 0.4 enables Web product analytics on release Web profiles.
+# Cabinet keeps its 0.3 default of no Web product telemetry unless the principal opts in elsewhere.
+- id: desktop-product-telemetry
+  disabled: true
+
+- id: product-analytics
+  disabled: true
+
+# [SECURITY/CONFIG RED-LINE] DSH 0.4 would register every extra Workspace folder as a writable
+# sandbox root for all seats; Cabinet's seat-level grant model only covers cwd/desk/authorizedDirs.
+- id: session-environment
   disabled: true
 
 # [SECURITY/CONFIG RED-LINE] DSH 0.3.0 ships the recommendation chain enabled by default

@@ -6,7 +6,6 @@
 
 | 卡 | 类型 | 状态 | 一句话 |
 |---|---|---|---|
-| [270101-upgrade-dsh-040-rc2.md](270101-upgrade-dsh-040-rc2.md) | Task | 待落地 | 把 `vendor/dsh` 从 `dsh-v0.3.0-rc.4` 升到 `dsh-v0.4.0-rc.2`，先保插件可运行，处理 D1–D3 覆盖并收口 |
 
 已结卡见 [settled_issues](../_archive/settled_issues/README.md)。
 

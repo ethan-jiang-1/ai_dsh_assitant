@@ -9,8 +9,8 @@
   <p><strong>把 DeepSeek Harness 变成你的桌面个人幕僚团——三档物理隔离、一事一卷宗、本地文件脑、零代码可配（Overlay, not a fork）。</strong></p>
 
   <p>
-    <a href="packages/dsh-smart-assistant/package.json"><img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4%20%3C0.4.0-2563eb?style=flat-square" alt="DSH Compatibility"></a>
-    <a href="packages/dsh-smart-assistant/package.json"><img src="https://img.shields.io/badge/version-0.5.2-059669?style=flat-square" alt="Version 0.5.2"></a>
+    <a href="packages/dsh-smart-assistant/package.json"><img src="https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.2%20%3C0.5.0-2563eb?style=flat-square" alt="DSH Compatibility"></a>
+    <a href="packages/dsh-smart-assistant/package.json"><img src="https://img.shields.io/badge/version-0.6.0-059669?style=flat-square" alt="Version 0.6.0"></a>
     <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-334155?style=flat-square&logo=github" alt="CI Workflow"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d97706?style=flat-square" alt="License: MIT"></a>
   </p>
@@ -109,28 +109,28 @@ flowchart LR
 
 | 依赖 | 版本要求 |
 |---|---|
-| DeepSeek Harness（`dsh`） | `>=0.3.0-rc.4 <0.4.0-0`（在 `engines.dsh` 显式声明，不兼容宿主自动拒绝并保持 profile 不变） |
+| DeepSeek Harness（`dsh`） | `>=0.4.0-rc.2 <0.5.0-0`（在 `engines.dsh` 显式声明，不兼容宿主自动拒绝并保持 profile 不变） |
 | Node.js | `^24.22.3 \|\| >=26.13.1`（不支持 Node 22） |
 | pnpm | `>=10.6.0` |
 
-> 本项目当前以预构建 tarball（`dsh-smart-assistant-0.5.2.tgz`）分发，**尚未发布至公共 npm registry**。除唯一运行时依赖 `yaml` 外零第三方 npm 依赖，领域纯核已自闭打包进 `lib/`。
+> 本项目当前以预构建 tarball（`dsh-smart-assistant-0.6.0.tgz`）分发，**尚未发布至公共 npm registry**。除唯一运行时依赖 `yaml` 外零第三方 npm 依赖，领域纯核已自闭打包进 `lib/`。
 
 ### 获取安装包（从源码导出）
 
-若你手边尚未拿到 `dsh-smart-assistant-0.5.2.tgz`，可先在仓内导出（内部走 `pnpm pack` 改写 `workspace:*` peer 范围，切勿用普通 `npm pack`）：
+若你手边尚未拿到 `dsh-smart-assistant-0.6.0.tgz`，可先在仓内导出（内部走 `pnpm pack` 改写 `workspace:*` peer 范围，切勿用普通 `npm pack`）：
 
 ```sh
 git submodule update --init
 pnpm install
 bash tools/dev/prepare.sh
-pnpm export-dist   # 产出 _dist/dsh-smart-assistant-0.5.2.tgz 与带 SHA256 溯源的 _dist/安装手册.md
+pnpm export-dist   # 产出 _dist/dsh-smart-assistant-0.6.0.tgz 与带 SHA256 溯源的 _dist/安装手册.md
 ```
 
 ### 方式 A：CLI 安装到专用 `assistant` profile（推荐）
 
 ```sh
 dsh --profile assistant --from-default-profile web --dump-config
-dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.5.2.tgz
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.6.0.tgz
 dsh --profile assistant --port 0
 ```
 
@@ -138,7 +138,7 @@ dsh --profile assistant --port 0
 
 ### 方式 B：在 DSH 应用内安装
 
-打开目标 profile 的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin**，填入 `dsh-smart-assistant-0.5.2.tgz` 绝对路径，启用后重启 profile 并硬刷新页面。
+打开目标 profile 的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin**，填入 `dsh-smart-assistant-0.6.0.tgz` 绝对路径，启用后重启 profile 并硬刷新页面。
 
 ### 验证安装
 
@@ -189,7 +189,8 @@ color: '#0f766e'
 - **静默运行（零自找授权）**：插件自身发起的读写与运行落在受管根内，不把原生授权弹窗变成常规流程步骤，也绝不通过 `danger-full-access` 放宽沙箱。
 - **已知边界（诚实声明）**：
   - `cabinet-sealed` 的「零网络」由工具面结构隔离保证（不挂载 `web_*` 与外部 MCP，默认不挂通用 Shell），整机级内核断网依赖 DSH 原生 sandbox 能力；
-  - 本包仅针对 DSH `>=0.3.0-rc.4 <0.4.0-0` 验证，跨主次版本升级须先对齐 `vendor/dsh` 钉位与上游覆盖台账；
+  - 本包仅针对 DSH `>=0.4.0-rc.2 <0.5.0-0` 验证，跨主次版本升级须先对齐 `vendor/dsh` 钉位与上游覆盖台账；升级到 0.6.0 前先把宿主升级到 0.4 线，并备份 `<DSH_HOME>/storages/{workspace,schedule}.json`（或对应存储）与 Session 日志（0.4 的 v3 存储与部分新事件旧版不能读）；
+  - 0.4 兼容默认：自动标题固定跟随会话主模型，Web 产品遥测两行与 `session-environment` 在随包补丁中关闭；用户可用 profile patch 自行选择，但多文件夹 Workspace 自动写根需先按逐席授权合同评估。原生编辑若改掉「私人幕僚台」Workspace 的主目录，本包下次会另建同名 Workspace 以保住新会话落在 desk；旧会话与文件不丢；
   - Headless / 自动化 profile 缺少 `web-app` 服务，必须合入随包 `./headless.patch.yml`（且注意 DSH `- id:` patch 为**整块替换** `config`，已有自定义配置的 profile 须逐键保留）；
   - 自动化测试证据能证明什么、不能证明什么（脚本化回放 vs 真模型选择、`happy-dom` vs 真浏览器冻结旅程），详见 [packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md#known-limitations-and-deferred-work) 与 [docs/testing.md](docs/testing.md)。
 

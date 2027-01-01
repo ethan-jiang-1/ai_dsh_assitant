@@ -66,8 +66,7 @@ describe('cabinet service contracts on the real stack', () => {
     expect(harness.roster!.getLastDeskMigration?.()).toMatchObject({ migratedFiles: 2 })
 
     // The workspace registry is pruned: the retired cabinet workspace no longer pins the old desk.
-    const workspaces = harness.ctx.workspaceRegistry.list()
-    expect(workspaces.some(w => w.path === newDesk)).toBe(true)
+    expect(await harness.ctx.workspaceRegistry.resolveByPath(newDesk)).toBeDefined()
   }, 30_000)
 
   it('relocation never overwrites an existing target file and reports the conflict', async () => {

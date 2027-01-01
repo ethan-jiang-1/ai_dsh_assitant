@@ -57,10 +57,11 @@ describe('Round-1 S9 gate regressions', () => {
     expect(dshHomeInheritanceProblems([{ path: 'tools/dev/dsh.ts', text: 'const inherited = process.env.DSH_HOME\n' }])).toEqual([])
   })
 
-  it('Gate 8e redline list includes the six recommendation-chain overrides', () => {
+  it('Gate 8e redline list includes the recommendation-chain and 0.4 privacy/write overrides', () => {
     for (const id of [
       'action-cards', 'client-ui-action-cards', 'creation-recommendations',
       'client-ui-creation-recommendations', 'plugin-recommendations', 'client-ui-plugin-recommendations',
+      'desktop-product-telemetry', 'product-analytics', 'session-environment',
     ]) {
       expect(CORE_SECURITY_REDLINE_OVERRIDE_IDS).toContain(id)
     }

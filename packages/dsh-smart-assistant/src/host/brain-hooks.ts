@@ -13,6 +13,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { DISPATCH_RESULT_SOURCE_KIND, MEMORY_NOTICE_SOURCE_KIND, resolvePrimarySeat } from '../core/roster/index.ts'
 import { buildFrozenPromptSnapshot } from '../core/brain/index.ts'
@@ -24,7 +25,7 @@ import { bindMemoryTools } from './tools/memory-tools.ts'
 
 export type { ConsolidationRunResult }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Budget or memory consolidation notice attached to a turn. */
     [MEMORY_NOTICE_SOURCE_KIND]: { readonly kind: typeof MEMORY_NOTICE_SOURCE_KIND } & ContextFormed

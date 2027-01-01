@@ -79,8 +79,11 @@ export function importResolutionProblems(input: {
       continue
     }
     const target = new RegExp(`"${specifier.replace(/[/\\^$*+?.()|[\]{}]/g, '\\$&')}":\\s*\\["([^"]+)"\\]`).exec(baseText)?.[1]
-    if (target !== undefined && !exists(join(repoRoot, target, 'index.ts'))) {
-      problems.push(`${specifier} paths entry ${target} has no index.ts`)
+    if (target !== undefined) {
+      const sourceFileTarget = /\.(?:ts|tsx)$/u.test(target) && exists(join(repoRoot, target))
+      if (!exists(join(repoRoot, target, 'index.ts')) && !sourceFileTarget) {
+        problems.push(`${specifier} paths entry ${target} has no index.ts or source file`)
+      }
     }
   }
   for (const mapped of pathsKeys) {

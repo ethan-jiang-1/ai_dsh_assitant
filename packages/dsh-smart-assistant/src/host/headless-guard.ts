@@ -41,7 +41,6 @@ const HEADLESS_CODING_PACKAGES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-tool-jobs',
   '@deepseek-ai/dsh-tool-web',
   '@deepseek-ai/dsh-plan-mode',
-  '@deepseek-ai/dsh-tool-workflow',
   '@deepseek-ai/dsh-tool-goal',
   '@deepseek-ai/dsh-command-goal',
   '@deepseek-ai/dsh-command-compact',

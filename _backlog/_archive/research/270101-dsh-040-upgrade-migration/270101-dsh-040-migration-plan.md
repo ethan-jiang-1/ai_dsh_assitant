@@ -23,7 +23,7 @@ intent: 先把 dsh-smart-assistant 升级后可安装、可激活、可运行，
 | 面 | 上游 0.4 变化 | 本仓扫描结果（pin 前静态） | 等级与动作 |
 |---|---|---|---|
 | 引擎预检 | `0.4.0-rc.2` 不满足现行 `>=0.3.0-rc.4 <0.4.0-0`（`includePrerelease` 下仍按 `<0.4.0-0` 拒绝） | 根/包 `package.json` 均锁旧范围 | **P0 必改**：新范围和包版本断代 |
-| 根 workspace 依赖/补丁 | 上游 `pi-ai` 1.9.0 → 1.11.0，补丁文件与 release-age 名单随版本改名；上游不再用 override 压 pi-ai | 根 `pnpm-workspace.yaml` 仍 override `@earendil-works/pi-ai: 1.9.0`、release-age 八条仍写 1.9.0、`patchedDependencies` 指向 `vendor/dsh/patches/@earendil-works__pi-ai@1.9.0.patch`；新 tag 只有 1.11.0 补丁 | **P0 必改**：先对齐根 workspace（去掉 pi-ai override、八条 1.11.0、补丁路径），否则 `pnpm install` 找不到旧补丁/仍装旧目录，或新 `llm-pi-ai` 跑在 1.9.0 上 |
+| 根 workspace 依赖/补丁 | 上游 `pi-ai` 1.9.0 → 1.11.0，补丁文件与 release-age 名单随版本改名；上游不再用 override 压 pi-ai（靠其 lock 解析 1.11.0） | 根 `pnpm-workspace.yaml` 仍 override `@earendil-works/pi-ai: 1.9.0`、release-age 八条仍写 1.9.0、`patchedDependencies` 指向 `vendor/dsh/patches/@earendil-works__pi-ai@1.9.0.patch`；新 tag 只有 1.11.0 补丁；当前 registry 已有 1.12.0，没有上限时会把补丁判为 unused | **P0 必改**：把根 pi-ai override 固定到 1.11.0（不删除，解释见 S1）、八条 release-age 改 1.11.0、补丁路径改 1.11.0；否则要么装旧 1.9.0，要么 `ERR_PNPM_UNUSED_PATCH` 或静默漂到 1.12.0 |
 | Cordis 服务键 | `.` 关联键迁移 `:`，本轮静默归一化，下轮删兜底 | 客户端可选桥/读取仍用 `remote.userQuestions`（`src/client/index.ts`、`matter-cards.tsx`、`contract/runtime.ts` 及测试） | **P1 必迁**：改成 `remote:userQuestions`，保留属性读取 `ctx.remote.userQuestions`，测试同步，消灭下一轮定时炸弹 |
 | timer | `timer` → `std:timer`，注入旧键不激活 | 生产源码无 `ctx.timer`/`inject timer`；使用的是 Node `setTimeout` | 不改；保留扫描/测试，防回归 |
 | 事件第三参 | `ctx.on/once` 第三参不再接受布尔 | 全仓扫描无布尔第三参 | 不改；typecheck 与门禁复验 |
@@ -72,7 +72,7 @@ intent: 先把 dsh-smart-assistant 升级后可安装、可激活、可运行，
    ```sh
    pnpm sync-dsh -- --tag dsh-v0.4.0-rc.2 --confirm-human-sync --no-install --no-typecheck
    ```
-   然后对齐根 `pnpm-workspace.yaml`：删除 `@earendil-works/pi-ai: 1.9.0` 的 override（跟随上游约束 `^1.11.0`）、八条 `minimumReleaseAgeExclude` 改 1.11.0、`patchedDependencies` 改为 `vendor/dsh/patches/@earendil-works__pi-ai@1.11.0.patch`；逐段对照 `vendor/dsh/pnpm-workspace.yaml` 确认没有其他漂移。也可先跑完整 `sync-dsh` 让它因旧补丁路径/旧 override 失败，但不得把失败当 verified。最终必须再跑一次完整的：
+   然后对齐根 `pnpm-workspace.yaml`：把 `@earendil-works/pi-ai` 的 override **固定为 1.11.0**（上游去掉 override 是因为其 lockfile 已解析 1.11.0；本仓删掉后新解析会取 registry 上更新的 1.12.0，令只匹配 1.11.0 的补丁 `ERR_PNPM_UNUSED_PATCH`）、八条 `minimumReleaseAgeExclude` 改 1.11.0、`patchedDependencies` 改为 `vendor/dsh/patches/@earendil-works__pi-ai@1.11.0.patch`；逐段对照 `vendor/dsh/pnpm-workspace.yaml` 确认没有其他漂移。也可先跑完整 `sync-dsh` 让它因旧补丁路径/旧 override 失败，但不得把失败当 verified。最终必须再跑一次完整的：
    ```sh
    pnpm sync-dsh -- --tag dsh-v0.4.0-rc.2 --confirm-human-sync
    ```
@@ -93,7 +93,7 @@ intent: 先把 dsh-smart-assistant 升级后可安装、可激活、可运行，
 - 必改的旧 v3 测试夹具：`tests/host/cabinet-real-controller-seams.spec.ts`（`w.path` 两处）、`tests/host/cabinet-service-contracts.spec.ts`、`tests/host/cabinet-host-and-roster.spec.ts` 改为 `w.defaultEnvironmentId` + `ctx.workspaceRegistry.environments.mainDirectory(...)`；不要用宽松 `as` 保留旧字段。`tests/host/helpers/real-web-stack.ts` 若要证明新默认行为，按需挂 `sandbox-policy`/`session-environment`/`auxiliary-model*`/`session-search-sqlite`；本轮 D2/D3 是关闭覆盖，至少要在真实组合中证明它们不生效。
 - 保留 `session_recall` 的 `sessionQuery` 路径和 `cabinet-core.patch.yml` 的 `session-query-sqlite` 覆盖；若目标源码确认某方法形状改变，再在 `session-recall-tool.ts` 适配并加/改边界测试，不切换到不保污点分支的新服务。
 - 真实旧数据检查：用现有升级/真实控制器测试或隔离 home 核 `workspaceRegistry` v3 自动迁移、已归档/固定 Session 集合、`workspaceId` 建会话与 `archiveSession({stopActivity:true})`；不改用户数据目录。
-- Gate 2 加固：除 `& ContextFormed` 外，拒绝在仓库源码里继续 `declare module '@deepseek-ai/dsh-llm'` 声明类型图（应改 `/types`），并为该负例补测试，堵住“Gate 绿但类型丢”的盲点。
+- Gate 2 模块名加固不纳入本轮：`architecture-boundary.ts` 属冻结的 Gate 1–4 体积（`docs/policy.md` 第 5 条），本轮只靠 `pnpm typecheck`、`@deepseek-ai/dsh-llm/types` 直接导入与代码复核守住，不扩大该文件；如需机械门禁，另立过程变更。Gate 6 的 `resolution.ts` 不受此冻结，文件目标检查与其单测照做。
 - D2/D3 的组合落地：`cabinet-core.patch.yml` 增加 `product-analytics`、`desktop-product-telemetry`、`session-environment` 的 `disabled: true`；把三行登记进 `docs/contracts/product.md` override 台账/安全红线与 `tests/host/cabinet-composition.spec.ts` 的 `mustDisable`，并让组合断言覆盖“三者不活跃”；同步更新 generated atlas（`pnpm docs:atlas`），不要手改生成物。
 - D1 的组合落地：`cabinet-core.patch.yml` 增加 `auxiliary-model-session-title` 的 `config: { model: primary }`，在组合测试中断言；确认 `session-log-deepseek` 的既有默认不因标题路由重新引向 DeepSeek。
 
@@ -162,7 +162,7 @@ intent: 先把 dsh-smart-assistant 升级后可安装、可激活、可运行，
 - **风险最高的不是编译，是“旧资产换新引擎”**：新 pin 的 `workspace` v3、`session-environment`、schedule v3 和 5 类新 Session 事件会改变持久化形态；先备份隔离 home/用户 profile，再跑真安装与旧数据场景。回滚到 0.3 时，新写入事件可能被旧进程拒绝，已归档/工作区迁移也不应靠手改存储回退。
 - **双 pin 盲区**：`vendor/dsh` 的 lib 是 gitignored 构建产物；升 pin 后不重建会把旧 0.3 lib 给 Vitest/真实 profile 用，出现“修了仍红”或“明明红却绿”。必须 `prepare.sh`/`vendor-artifacts` 验新鲜后取证据。
 - **测试假绿**：组合测试若继续用 0.3 的 HOST_PLANE/闭集清单，会漏掉新 base 行；`sync-dsh` 若只看 typecheck 会漏运行期不激活。用真实 Loader、真实控制器、全局 0.4.0-rc.2 安装三层证据补齐。
-- **升级决定不等于新功能授权**：不借 0.4 打开 CUA、auto review 或已否决路线；D1–D3 是主人明确选择的“保持 0.3 默认”覆盖（标题主路由、关 Web 产品遥测、关多目录 auto-write），不是新能力扩张。CUA 红线维持 [Computer Use 已否决路线](../../../notes/rejected/feature/2026-12-11-computer-use-not-a-cabinet-capability.md)。
+- **升级决定不等于新功能授权**：不借 0.4 打开 CUA、auto review 或已否决路线；D1–D3 是主人明确选择的“保持 0.3 默认”覆盖（标题主路由、关 Web 产品遥测、关多目录 auto-write），不是新能力扩张。CUA 红线维持 [Computer Use 已否决路线](../../../../notes/rejected/feature/2026-12-11-computer-use-not-a-cabinet-capability.md)。
 - **回滚边界**：回滚只能“停实例、恢复旧 DSH 与备份的 profile/数据”，且需承认升级窗口内的新 Session 事件/新存储形态的不可逆性；不能把 `vendor/dsh` 手动改回或把旧插件装进 0.4 宿主。
 
 **明确不做**：

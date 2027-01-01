@@ -1203,6 +1203,14 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(resProblems.some(p => p.includes('cordis') && p.includes('no index.ts'))).toBe(true)
     expect(resProblems.some(p => p.includes('stale-v1') && p.includes('never imported'))).toBe(true)
 
+    const fileTargetProblems = importResolutionProblems({
+      repoRoot: root,
+      baseText: '"@deepseek-ai/dsh-llm/types": ["./vendor/dsh/packages/llm/llm/src/types.ts"]',
+      sources: [{ path: 'src/a.ts', text: "import type {} from '@deepseek-ai/dsh-llm/types'\n" }],
+      exists: p => p.endsWith('llm/src/types.ts'),
+    })
+    expect(fileTargetProblems).toEqual([])
+
     const tsxProblems = runtimeTsconfigProblems({
       runtimeText: '{}',
       launcherText: 'node bin.js',
@@ -2131,8 +2139,6 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
       '  disabled: true',
       '- id: tool-subagent-control',
       '  disabled: true',
-      '- id: tool-workflow',
-      '  disabled: true',
       '- id: tool-goal',
       '  disabled: true',
       '- id: command-goal',
@@ -2175,8 +2181,6 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
       '  id: tool-subagent-fork',
       '- disabled: true',
       '  id: tool-subagent-control',
-      '- disabled: true',
-      '  id: tool-workflow',
       '- disabled: true',
       '  id: tool-goal',
       '- disabled: true',
@@ -3492,9 +3496,9 @@ describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)
     expect(found).toContain('@deepseek-ai/dsh-experimental-session-inspector')
     expect(found).toContain('@deepseek-ai/dsh-experimental-client-ui-stats')
     // Non-prefixed experimental packages must also be discovered from disk (no shadow prefix list).
-    // DSH 0.3.0 moved `dsh-cua` out of `packages/experimental/` (computer-use), so it is no longer discovered there.
+    // DSH 0.3.0 moved `dsh-cua` out of `packages/experimental/` (computer-use); 0.4 removed ralph.
     expect(found).not.toContain('@deepseek-ai/dsh-cua')
-    expect(found).toContain('@deepseek-ai/dsh-tool-ralph')
+    expect(found).toContain('@deepseek-ai/dsh-tool-session-query')
   })
 
   it('gate 8 blocks experimental packages in cordis.patch.yml and headless.patch.yml (including group: true) without false-positiving on comments', () => {
@@ -3549,10 +3553,10 @@ describe('dynamic vendor experimental-package release guards (gates 6a / 8 / 12)
     const tmpPkg = mkdtempSync(join(tmpdir(), 'split-patch-gate-'))
     dirs.push(tmpPkg)
     mkdirSync(join(tmpPkg, 'patches'), { recursive: true })
-    writeFileSync(join(tmpPkg, 'patches', 'cabinet-core.patch.yml'), '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n- id: cua-runtime\n  disabled: true\n- id: ui-cua\n  disabled: true\n- id: action-cards\n  disabled: true\n- id: client-ui-action-cards\n  disabled: true\n- id: creation-recommendations\n  disabled: true\n- id: client-ui-creation-recommendations\n  disabled: true\n- id: plugin-recommendations\n  disabled: true\n- id: client-ui-plugin-recommendations\n  disabled: true\n', 'utf8')
+    writeFileSync(join(tmpPkg, 'patches', 'cabinet-core.patch.yml'), '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n- id: cua-runtime\n  disabled: true\n- id: ui-cua\n  disabled: true\n- id: desktop-product-telemetry\n  disabled: true\n- id: product-analytics\n  disabled: true\n- id: session-environment\n  disabled: true\n- id: action-cards\n  disabled: true\n- id: client-ui-action-cards\n  disabled: true\n- id: creation-recommendations\n  disabled: true\n- id: client-ui-creation-recommendations\n  disabled: true\n- id: plugin-recommendations\n  disabled: true\n- id: client-ui-plugin-recommendations\n  disabled: true\n', 'utf8')
     writeFileSync(join(tmpPkg, 'patches', 'executive-shell.patch.yml'), '- id: ui-plugin-manager\n  disabled: true\n- id: tool-working-directory\n  disabled: true\n', 'utf8')
 
-    const coreText = '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n- id: cua-runtime\n  disabled: true\n- id: ui-cua\n  disabled: true\n- id: action-cards\n  disabled: true\n- id: client-ui-action-cards\n  disabled: true\n- id: creation-recommendations\n  disabled: true\n- id: client-ui-creation-recommendations\n  disabled: true\n- id: plugin-recommendations\n  disabled: true\n- id: client-ui-plugin-recommendations\n  disabled: true\n'
+    const coreText = '- id: tool-working-directory\n  disabled: true\n- id: permission\n  disabled: true\n- id: message-feedback\n  disabled: true\n- id: skill-office\n  disabled: true\n- id: cua-runtime\n  disabled: true\n- id: ui-cua\n  disabled: true\n- id: desktop-product-telemetry\n  disabled: true\n- id: product-analytics\n  disabled: true\n- id: session-environment\n  disabled: true\n- id: action-cards\n  disabled: true\n- id: client-ui-action-cards\n  disabled: true\n- id: creation-recommendations\n  disabled: true\n- id: client-ui-creation-recommendations\n  disabled: true\n- id: plugin-recommendations\n  disabled: true\n- id: client-ui-plugin-recommendations\n  disabled: true\n'
     const dupAndMissing = compositionHygieneProblems({
       yamlFiles: [],
       patchFiles: [

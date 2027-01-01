@@ -60,8 +60,6 @@
   disabled: true
 - id: tool-subagent-control
   disabled: true
-- id: tool-workflow
-  disabled: true
 - id: tool-goal
   disabled: true
 - id: command-goal

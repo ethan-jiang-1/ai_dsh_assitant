@@ -65,7 +65,6 @@ const EXPECTED_HEADLESS_CODING_ROWS = [
   'plan-mode',
   'tool-subagent-fork',
   'tool-subagent-control',
-  'tool-workflow',
   'tool-goal',
   'command-goal',
   'command-compact',
@@ -557,7 +556,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
                 pos += 1
               }
             }
-            const callMatch = /^\s*\(\s*[^,()]+,\s*['"]([a-zA-Z0-9_.]+)['"]\s*\)/.exec(text.slice(pos, pos + 160))
+            const callMatch = /^\s*\(\s*[^,()]+,\s*['"]([a-zA-Z0-9_.:]+)['"]\s*\)/.exec(text.slice(pos, pos + 160))
             if (callMatch?.[1]) consumedOptional.add(callMatch[1])
           }
         }
@@ -565,7 +564,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     }
     scanClient(clientDir)
     expect(consumedOptional.size).toBeGreaterThan(0)
-    expect(consumedOptional.has('remote.userQuestions'), 'scanner must capture dotted Cordis services').toBe(true)
+    expect(consumedOptional.has('remote:userQuestions'), 'scanner must capture colon-qualified Cordis services').toBe(true)
     for (const svcName of consumedOptional) {
       expect(
         clientEntry.includes(`'${svcName}'`) || clientEntry.includes(`"${svcName}"`),
@@ -875,6 +874,9 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'skill-office',
       'cua-runtime',
       'ui-cua',
+      'desktop-product-telemetry',
+      'product-analytics',
+      'session-environment',
       'session-log-download',
       'ui-settings-session-log',
       'ui-plugin-manager',
@@ -884,7 +886,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       expect(disabledIds.has(mustDisable), `${mustDisable} must stay disabled in Web composition`).toBe(true)
     }
 
-    // Reviewed closed set of active 0.3.0 host/client entries in the composed 3-layer Web tree
+    // Reviewed closed set of active 0.4.0 host/client entries in the composed 3-layer Web tree
     // (`session-reference` is present and actively fenced by host `ifc-hooks.ts` per BUG-477).
     const reviewedActiveIds = new Set([
       'action-cards', 'agent', 'agent-default-model', 'agent-loop', 'agent-preset-registry',
@@ -895,13 +897,13 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'cordis-client-runner', 'cordis-host-runner', 'cordis-inspect-providers',
       'creation-recommendations', 'credentials', 'deepseek-account', 'deepseek-auth',
       'deepseek-chat-import', 'deepseek-llm-api-extensions', 'deliverable-file-references',
-      'desktop-product-telemetry', 'device-hub', 'directory-picker', 'file-reference-local',
+      'device-hub', 'directory-picker', 'file-reference-local',
       'file-upload', 'fs-sandbox', 'goal', 'goal-round-driver', 'harness-dev-context', 'hmr',
       'image-offload', 'job-controller', 'jobs', 'llm', 'llm-deepseek',
       'llm-deepseek-account', 'llm-pi-ai', 'llm-retry', 'locale', 'mcp-account', 'mcp-manager',
       'mcp-resources', 'message-quotes', 'modules', 'office-kit', 'open-in-app', 'otel',
       'plugin-inventory', 'plugin-manager', 'plugin-package-inventory-deepseek',
-      'plugin-recommendations', 'product-analytics', 'ptc-runtime', 'pwsh-sandbox',
+      'plugin-recommendations', 'ptc-runtime', 'pwsh-sandbox',
       'remote-access', 'remote-connection', 'repeat-tool-reminder', 'resources', 'sandbox',
       'sandbox-policy', 'schedule', 'script-realm', 'script-realm-iframe', 'session',
       'session-checkpoint-policy', 'session-controller', 'session-data-persisted',
@@ -929,8 +931,31 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       'working-directory', 'working-directory-context', 'workspace', 'workspace-changes',
       'workspace-controller', 'workspace-dependencies', 'workspace-files',
     ])
+    reviewedActiveIds.delete('ui-workflow-run')
+    for (const newActiveId of [
+      'auxiliary-model',
+      'auxiliary-model-auto-review',
+      'auxiliary-model-session-title',
+      'auxiliary-model-timeline-report',
+      'auxiliary-model-translation',
+      'session-search-sqlite',
+      'input-trigger',
+      'client-commands',
+      'ui-code-viewer',
+    ]) reviewedActiveIds.add(newActiveId)
+    expect(composed.find(row => row.id === 'auxiliary-model-session-title')?.config).toEqual({ model: 'primary' })
     const untriagedActive = [...activeIds].filter(id => !reviewedActiveIds.has(id)).sort()
     expect(untriagedActive, `untriaged upstream active rows (audit for isolation leaks!): ${untriagedActive.join(', ')}`).toEqual([])
+  })
+
+  it('keeps 0.4 privacy/write defaults off and automatic titles on the primary route in the shipped core patch', () => {
+    const rows = loadShippedBundlePatches('core-policy')
+    const disabled = new Set(rows.filter(row => row.disabled === true).map(row => String(row.id)))
+    for (const id of ['desktop-product-telemetry', 'product-analytics', 'session-environment']) {
+      expect(disabled.has(id), `${id} must be disabled by the shipped core patch`).toBe(true)
+    }
+    const titleOverrides = rows.filter(row => row.id === 'auxiliary-model-session-title')
+    expect(titleOverrides.at(-1)?.config).toEqual({ model: 'primary' })
   })
 
   it('layers power-user.overlay.yml over split bundle patches to restore developer UI while keeping core security red-lines disabled', () => {

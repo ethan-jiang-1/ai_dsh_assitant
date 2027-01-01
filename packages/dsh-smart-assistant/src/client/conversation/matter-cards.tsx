@@ -178,7 +178,7 @@ function MatterCard({
   const st = firstNativeQ != null && kv.reused !== 'true' ? ({ cls: 'warn', txt: t('等你拍板', 'Awaiting you') } as const) : baseSt
   const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
   const runPending = (work: () => Promise<unknown>): void => { lock(() => work().catch((e: unknown) => { toastWarn(fmtErr(e, lang)) })) }
-  const remoteUq = readOptionalService(ctx, 'remote.userQuestions') ?? (() => {
+  const remoteUq = readOptionalService(ctx, 'remote:userQuestions') ?? (() => {
     try { return readOptionalService(ctx, 'remote')?.userQuestions } catch { return undefined }
   })()
   const pickSelected = (q: NativeQuestionItem, callId: string): readonly string[] => {

@@ -45,6 +45,7 @@ Status: implemented
 ## Related
 
 - 前一代迁移：[升级 DSH 0.2.2 架构边界与分发版本 0.3.0](2026-12-06-dsh-022-migration-and-boundaries.md)
+- 后续版本边界的现行记录：[升级 DSH 0.4.0-rc.2 架构边界、测试基线与分发版本 0.6.0](2027-01-01-dsh-040-migration-and-boundaries.md)（部分取代本文的当前支持版本、引擎范围与组合边界事实；本文保留 0.3.0 迁移决策本身）
 - 产品与 vendor override 现态契约：[product.md](../../../docs/contracts/product.md)
 - Computer Use 边界：[Computer Use 不是幕僚台能力](../../rejected/feature/2026-12-11-computer-use-not-a-cabinet-capability.md)
 

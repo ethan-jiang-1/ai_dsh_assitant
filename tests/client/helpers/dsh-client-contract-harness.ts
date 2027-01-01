@@ -5,7 +5,7 @@
  * optimistic fake `ClientContext` objects that hide real Cordis late-binding or `inbox` rules:
  * - `userQuestions` projection uses `{ active: [{ callId, state: 'continued', questions }] }`;
  * - `inbox` projection uses `{ 'next-step': [], 'next-turn': [...] }` (kebab-case upstream keys);
- * - `remote.userQuestions.answer` returns real `RemoteResult<boolean>` and rejects duplicate
+ * - Cordis service `remote:userQuestions` (property `remote.userQuestions`) returns real `RemoteResult<boolean>` and rejects duplicate
  *   submissions while a `user-question-reply` is already queued in `inbox` (`BUG-385`);
  * - `modelDirectories` starts reactive via `createSnapshotStore` (`BUG-386`).
  */

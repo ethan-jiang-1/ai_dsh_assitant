@@ -62,7 +62,7 @@ describe('real DSH Web-plane controller seams (zero sessionController/workspaceR
     expect(primarySid).toBeTruthy()
 
     // Session exists in real workspaceRegistry under the cabinet desk workspace
-    const deskWs = ctx.workspaceRegistry.list().find(w => w.path === host.deskDir)
+    const deskWs = await ctx.workspaceRegistry.resolveByPath(host.deskDir)
     expect(deskWs).toBeDefined()
     expect(deskWs?.sessionIds).toContain(primarySid)
 
@@ -77,7 +77,7 @@ describe('real DSH Web-plane controller seams (zero sessionController/workspaceR
     const updatedSeat = host.getSeatById(primarySeat!.id)
     expect(updatedSeat?.currentSessionId).toBe(rotated.newSessionId)
     expect(updatedSeat?.retiredSessionIds ?? []).toContain(primarySid)
-    expect(ctx.workspaceRegistry.list().find(w => w.path === host.deskDir)?.sessionIds).toContain(rotated.newSessionId)
+    expect((await ctx.workspaceRegistry.resolveByPath(host.deskDir))?.sessionIds).toContain(rotated.newSessionId)
   }, 30_000)
 
   it('propagates Matter open -> archive -> reopen cleanly across real sessionController and workspaceRegistry', async () => {

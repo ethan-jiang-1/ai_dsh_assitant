@@ -1,5 +1,5 @@
 /**
- * Durable cabinet `MessageSourceMap` kind values (registered via `declare module '@deepseek-ai/dsh-llm'`).
+ * Durable cabinet `MessageSourceMap` kind values (registered via `declare module '@deepseek-ai/dsh-llm/types'`).
  *
  * The vendor chat target renders a context row's producer label as the raw `source.kind`
  * (default branch of `ui-chat` `contextProducer`), so these values are chosen to be

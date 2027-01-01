@@ -472,7 +472,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
 
-      // Mount MatterTurnTail against REAL SlotTestRuntime `sessions` & Cordis `remote.userQuestions` provider
+      // Mount MatterTurnTail against REAL SlotTestRuntime `sessions` & Cordis `remote:userQuestions` provider
       await runtime.sessions.add({ id: 'sess-matter-01' })
       const kit = createDshClientContractKit()
       const makeUqFace = (calls?: string[]): { answer: typeof kit.remote.userQuestions.answer } => ({
@@ -499,7 +499,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
           return res
         },
       })
-      const uqFiber1 = runtime.ctx.plugin({ apply(c) { const k: string = 'remote.userQuestions'; c.provide(k, makeUqFace()) } })
+      const uqFiber1 = runtime.ctx.plugin({ apply(c) { const k: string = 'remote:userQuestions'; c.provide(k, makeUqFace()) } })
       await uqFiber1.await()
 
       const turnTail = renderCabinetSlot(runtime, 'conversation.chat.turnTail', {
@@ -571,7 +571,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       await uqFiber1.dispose()
       await runtime.flush()
 
-      // Remount the REAL built bundle on the same ctx.root WITHOUT `remote.userQuestions`:
+      // Remount the REAL built bundle on the same ctx.root WITHOUT `remote:userQuestions`:
       // `handle.dispose()` must have cleared the previous `scope.effect` registration so stale
       // `uqFiber1` cannot fire, and late-binding a fresh provider routes to the new one.
       const handle2 = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
@@ -613,7 +613,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
 
       // Dynamically provide uqFiber2 while handle2 is mounted -> late-binds through Cordis inject!
       const uq2Calls: string[] = []
-      const uqFiber2 = runtime.ctx.plugin({ apply(c) { const k: string = 'remote.userQuestions'; c.provide(k, makeUqFace(uq2Calls)) } })
+      const uqFiber2 = runtime.ctx.plugin({ apply(c) { const k: string = 'remote:userQuestions'; c.provide(k, makeUqFace(uq2Calls)) } })
       await uqFiber2.await()
       await runtime.flush()
       await waitFor(() => {

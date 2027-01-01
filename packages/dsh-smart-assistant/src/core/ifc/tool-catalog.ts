@@ -501,7 +501,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     restrictable: false,
     baselineEffective: false,
     tags: ['workflow'],
-    availabilityRule: 'Forbidden across cabinet tiers (tool-workflow disabled)',
+    availabilityRule: 'Forbidden across cabinet tiers (workflow packages removed upstream; ambient tool fails closed)',
     guardSummary: 'Hard-denied on external/sealed or confidentialRead/untrusted combinations',
   },
   {
@@ -511,7 +511,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     restrictable: false,
     baselineEffective: false,
     tags: ['workflow'],
-    availabilityRule: 'Forbidden across cabinet tiers (tool-workflow disabled)',
+    availabilityRule: 'Forbidden across cabinet tiers (workflow packages removed upstream; ambient tool fails closed)',
     guardSummary: 'Hard-denied on external/sealed or confidentialRead/untrusted combinations',
   },
   {
@@ -809,7 +809,6 @@ export const HEADLESS_CODING_ROWS = [
   'plan-mode',
   'tool-subagent-fork',
   'tool-subagent-control',
-  'tool-workflow',
   'tool-goal',
   'command-goal',
   'command-compact',

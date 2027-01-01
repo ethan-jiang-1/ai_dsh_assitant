@@ -13,6 +13,7 @@ import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type SessionOrigin } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import type { EnvironmentId } from '@deepseek-ai/dsh-workspace'
 
 /** Seeded search entry accepted by {@link createSessionQueryContractStub}. */
 export interface SeededSessionSearchHit {
@@ -133,9 +134,12 @@ export interface SessionControllerContractStubCtx<
   readonly workspaceRegistry: {
     list(): readonly {
       readonly id: unknown
-      readonly path: string
+      readonly defaultEnvironmentId: EnvironmentId
       attachSession(sessionId: ReturnType<typeof SessionId>): Promise<unknown>
     }[]
+    readonly environments: {
+      mainDirectory(environmentId: EnvironmentId): string
+    }
   }
   readonly agentPresets: {
     mount(ctx: Context, id?: string): Promise<unknown>
@@ -179,7 +183,8 @@ export function createSessionControllerContractStub<
       const ws = req.workspaceId === undefined
         ? undefined
         : ctx.workspaceRegistry.list().find(w => String(w.id) === String(req.workspaceId))
-      const rawCwd = req.cwd ?? ws?.path ?? defaultDeskDir
+      const rawCwd = req.cwd
+        ?? (ws === undefined ? defaultDeskDir : ctx.workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId))
       const resolvedCwd = existsSync(rawCwd) ? realpathSync(rawCwd) : rawCwd
       const sid = SessionId(nextSessionId())
       const presetId = req.agentPreset ?? 'cabinet-general'

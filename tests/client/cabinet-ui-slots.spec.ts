@@ -3607,20 +3607,20 @@ describe('Phase 3 native desktop UI slots', () => {
     const svcB = { id: 'b' }
     let notifications = 0
     const stopSub = subscribeOptionalServices(rootCtx, () => { notifications += 1 })
-    const disposeA = provideOptionalService(rootCtx, 'remote.userQuestions', svcA)
-    const disposeB = provideOptionalService(rootCtx, 'remote.userQuestions', svcB)
-    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBe(svcB)
+    const disposeA = provideOptionalService(rootCtx, 'remote:userQuestions', svcA)
+    const disposeB = provideOptionalService(rootCtx, 'remote:userQuestions', svcB)
+    expect(readOptionalService(rootCtx, 'remote:userQuestions')).toBe(svcB)
 
     // Removing the overriding top provider restores svcA and notifies subscribers.
     disposeB()
-    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBe(svcA)
+    expect(readOptionalService(rootCtx, 'remote:userQuestions')).toBe(svcA)
     expect(notifications).toBe(3)
 
     // Calling an already-disposed handle is a no-op; disposing A clears the slot.
     disposeB()
-    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBe(svcA)
+    expect(readOptionalService(rootCtx, 'remote:userQuestions')).toBe(svcA)
     disposeA()
-    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBeUndefined()
+    expect(readOptionalService(rootCtx, 'remote:userQuestions')).toBeUndefined()
     stopSub()
   })
 

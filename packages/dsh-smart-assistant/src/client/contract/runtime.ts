@@ -45,7 +45,7 @@ export function provideOptionalService(ctx: RootLike, name: string, svc: unknown
 export interface OptionalServiceMap {
   readonly sessions: ClientContext['sessions']
   readonly remote: ClientContext['remote']
-  readonly 'remote.userQuestions': NonNullable<ClientContext['remote']>['userQuestions']
+  readonly 'remote:userQuestions': NonNullable<ClientContext['remote']>['userQuestions']
 }
 
 export function readOptionalService<K extends keyof OptionalServiceMap>(
@@ -68,7 +68,7 @@ export function readOptionalService(
     const viaGet = ctx.get?.(name)
     if (viaGet != null) return viaGet
   } catch { /* uninjected Cordis service */ }
-  if (name.includes('.')) return undefined
+  if (name.includes('.') || name.includes(':')) return undefined
   try { return Reflect.get(ctx, name) } catch { return undefined }
 }
 export function subscribeOptionalServices(ctx: RootLike, fn: () => void): () => void {

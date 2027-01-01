@@ -253,13 +253,13 @@ const appBootLib = join(repoRoot, 'vendor', 'dsh', 'packages', 'boot', 'app-boot
 if (existsSync(appBootLib) && packedManifest !== undefined) {
   const { evaluatePluginCompatibility } = await import(appBootLib) as AppBootModule
   const acceptPinned = evaluatePluginCompatibility(packedManifest, {}, pinnedVersion) === undefined
-  const acceptGa = evaluatePluginCompatibility(packedManifest, {}, '0.3.0') === undefined
-  const rejectOld = evaluatePluginCompatibility(packedManifest, {}, '0.2.2-rc.5')?.requirements?.['engines.dsh'] !== undefined
-  const rejectNext = evaluatePluginCompatibility(packedManifest, {}, '0.4.0')?.requirements?.['engines.dsh'] !== undefined
+  const acceptGa = evaluatePluginCompatibility(packedManifest, {}, '0.4.0') === undefined
+  const rejectOld = evaluatePluginCompatibility(packedManifest, {}, '0.3.0')?.requirements?.['engines.dsh'] !== undefined
+  const rejectNext = evaluatePluginCompatibility(packedManifest, {}, '0.5.0-rc.1')?.requirements?.['engines.dsh'] !== undefined
   const compatOk = acceptPinned && acceptGa && rejectOld && rejectNext
-  report('vendor/dsh evaluatePluginCompatibility accepts 0.3.0+ and rejects 0.2.2 / 0.4.0', compatOk,
+  report('vendor/dsh evaluatePluginCompatibility accepts 0.4.0+ and rejects 0.3.0 / 0.5.0-rc.1', compatOk,
     compatOk
-      ? `accepts ${pinnedVersion} & 0.3.0; rejects 0.2.2-rc.5 & 0.4.0 via engines.dsh`
+      ? `accepts ${pinnedVersion} & 0.4.0; rejects 0.3.0 & 0.5.0-rc.1 via engines.dsh`
       : `acceptPinned=${acceptPinned} acceptGa=${acceptGa} rejectOld=${rejectOld} rejectNext=${rejectNext}`)
 }
 
@@ -362,7 +362,7 @@ node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assi
 
 ## 五、Headless / 自动化
 
-Headless profile（\`base\` + \`headless\`）没有 \`web-app\` 服务，且 \`headless-runner\` 直接消费根宿主平面的 \`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\` 与工具行。**切勿仅禁用 \`cabinet-roster\`**，否则仍会暴露 \`bash\` / \`web_*\` / \`workflow\` 与编码系统提示。
+Headless profile（\`base\` + \`headless\`）没有 \`web-app\` 服务，且 \`headless-runner\` 直接消费根宿主平面的 \`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\` 与工具行。**切勿仅禁用 \`cabinet-roster\`**，否则仍会暴露 \`bash\` / \`web_*\` 与编码系统提示。
 
 新建并配置完整隔离的 Headless profile：
 
@@ -375,7 +375,7 @@ dsh --profile assistant-headless --dump-config
 \`\`\`
 
 > **警告：整块替换（不是深合并）。** DSH 的 \`- id:\` patch 会整块替换目标行的 \`config\`，不会按 key 合并。请只在新建的 Headless profile 中整文件写入该 overlay；已有 \`cordis.patch.yml\` 自定义配置的 profile 必须先把目标行里的自定义键逐键保留，否则这些配置会被静默丢弃。
-> 若 profile patch 已有用户自定义行，请合并 \`headless.patch.yml\` 中的全部条目：\`agent-preset-registry\`（\`default: cabinet-general\`）、\`cabinet-roster: { disabled: true }\`、\`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\`，以及禁用 \`tool-bash\`、\`tool-pwsh\`、\`tool-jobs\`、\`tool-web\`、\`plan-mode\`、\`tool-subagent-fork\`、\`tool-workflow\`、\`tool-goal\`、\`command-goal\`、\`command-compact\`、\`tool-agent-team\`。
+> 若 profile patch 已有用户自定义行，请合并 \`headless.patch.yml\` 中的全部条目：\`agent-preset-registry\`（\`default: cabinet-general\`）、\`cabinet-roster: { disabled: true }\`、\`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\`，以及禁用 \`tool-bash\`、\`tool-pwsh\`、\`tool-jobs\`、\`tool-web\`、\`plan-mode\`、\`tool-subagent-fork\`、\`tool-goal\`、\`command-goal\`、\`command-compact\`、\`tool-agent-team\`。
 
 ## 六、安全与常见问题
 

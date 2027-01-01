@@ -2233,7 +2233,7 @@ describe('outcome-aware milestone checks and live API-error classification', () 
           return Promise.resolve({ agent: { ...ordinaryAgent, id: resumeSessionId } })
         },
       },
-      workspaceRegistry: { list: () => [] },
+      workspaceRegistry: { list: () => [], environments: { mainDirectory: () => '/desk' } },
       agentPresets: { mount: async () => ({}) },
     }
     const stub = createSessionControllerContractStub({

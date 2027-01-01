@@ -38,11 +38,11 @@ export const inject = [
   'theme',
 ] as const
 
-function registerOptionalBridge(ctx: ClientContext, name: 'sessions' | 'remote' | 'remote.userQuestions'): void {
+function registerOptionalBridge(ctx: ClientContext, name: 'sessions' | 'remote' | 'remote:userQuestions'): void {
   if (typeof ctx.inject !== 'function') return
   ctx.inject([name], (scope) => {
     const svc: unknown = scope.get?.(name)
-      ?? (name === 'remote.userQuestions' ? scope.remote?.userQuestions : Reflect.get(scope, name))
+      ?? (name === 'remote:userQuestions' ? scope.remote?.userQuestions : Reflect.get(scope, name))
     if (svc != null && typeof scope.effect === 'function') {
       scope.effect(() => provideOptionalService(ctx, name, svc), `cabinet-client: optional ${name}`)
     }
@@ -102,7 +102,7 @@ export function apply(ctx: ClientContext): void {
   if (ctx.locale != null) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
   registerOptionalBridge(ctx, 'sessions')
   registerOptionalBridge(ctx, 'remote')
-  registerOptionalBridge(ctx, 'remote.userQuestions')
+  registerOptionalBridge(ctx, 'remote:userQuestions')
   registerBrandAndHome(ctx, store)
   registerActionBoard(ctx, store)
   registerSidebarSlots(ctx, store)

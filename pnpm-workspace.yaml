@@ -36,7 +36,9 @@ overrides:
   'undici@^8': '8.12.4'
   '@deepseek-ai/cosmokit': 'link:vendor/dsh/vendor/cosmokit'
   '@deepseek-ai/schemastery': 'link:vendor/dsh/vendor/schemastery'
-  '@earendil-works/pi-ai': '1.9.0'
+  # Keep the patched pi-ai on the exact release the pinned DSH tag expects; the vendor lockfile
+  # also resolves 1.11.0, while a fresh registry resolution would pick a newer unpatchable release.
+  '@earendil-works/pi-ai': '1.11.0'
 
 peerDependencyRules:
   allowedVersions:
@@ -88,14 +90,14 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/libreoffice-kit-win32-x64@0.2.4'
   # Fresh pi-ai releases carry the model catalog updates that are the whole
   # point of bumping it; waiting out the release age would defeat that.
-  - '@earendil-works/pi-ai@1.9.0'
-  - '@earendil-works/pi-agent-core@1.9.0'
-  - '@earendil-works/pi-coding-agent@1.9.0'
-  - '@earendil-works/pi-codemode@1.9.0'
-  - '@earendil-works/pi-mcp@1.9.0'
-  - '@earendil-works/pi-tui@1.9.0'
-  - '@earendil-works/pi-schema@1.9.0'
-  - '@earendil-works/pi-telemetry@1.9.0'
+  - '@earendil-works/pi-ai@1.11.0'
+  - '@earendil-works/pi-agent-core@1.11.0'
+  - '@earendil-works/pi-coding-agent@1.11.0'
+  - '@earendil-works/pi-codemode@1.11.0'
+  - '@earendil-works/pi-mcp@1.11.0'
+  - '@earendil-works/pi-tui@1.11.0'
+  - '@earendil-works/pi-schema@1.11.0'
+  - '@earendil-works/pi-telemetry@1.11.0'
   # This addon release recognizes the Electron 44.11.5 Node/V8 fingerprint used by Desktop.
   - node-addon-native-custom-loader@0.1.10
   - node-addon-require-builtin-darwin-arm64@0.1.10
@@ -143,7 +145,7 @@ minimumReleaseAgeExclude:
 # 只被 apps/desktop 用到，我们刻意没收 desktop，留着它们 pnpm 会以 ERR_PNPM_UNUSED_PATCH 直接失败。
 patchedDependencies:
   '@botiverse/oar@0.67.0': vendor/dsh/patches/@botiverse__oar@0.67.0.patch
-  '@earendil-works/pi-ai@1.9.0': vendor/dsh/patches/@earendil-works__pi-ai@1.9.0.patch
+  '@earendil-works/pi-ai@1.11.0': vendor/dsh/patches/@earendil-works__pi-ai@1.11.0.patch
   '@fortune-sheet/core@1.0.4': vendor/dsh/patches/@fortune-sheet__core@1.0.4.patch
   '@fortune-sheet/react@1.0.4': vendor/dsh/patches/@fortune-sheet__react@1.0.4.patch
   exceljs@4.4.0: vendor/dsh/patches/exceljs@4.4.0.patch

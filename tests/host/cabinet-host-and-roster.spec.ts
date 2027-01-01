@@ -654,7 +654,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     await harness.roster!.relocateDeskDir(deskV2)
 
     expect(existsSync(join(deskV2, '.cabinet-desk'))).toBe(true)
-    const wsPathsAfter = harness.ctx.workspaceRegistry.list().map(w => w.path)
+    const wsPathsAfter = harness.ctx.workspaceRegistry.list().map(w =>
+      harness.ctx.workspaceRegistry.environments.mainDirectory(w.defaultEnvironmentId))
     expect(wsPathsAfter).not.toContain(dupArchivedDir)
     expect(wsPathsAfter).toContain(dupLiveDir)
     expect(wsPathsAfter).toContain(deskV2)

@@ -167,6 +167,9 @@ export default defineConfig({
     // corpus worker is busy; waits were raised to 30s and the per-test headroom to 60s. These are
     // load-headroom budgets, not weaker assertions (the same strict selectors still gate success).
     testTimeout: 60_000,
+    // Real harnesses dispose sessions, stores, and local servers in afterEach; under a loaded host
+    // that cleanup can exceed Vitest's 10s hook default even when every assertion already passed.
+    hookTimeout: 60_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],

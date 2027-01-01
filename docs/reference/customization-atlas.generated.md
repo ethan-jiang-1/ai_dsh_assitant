@@ -48,12 +48,12 @@
 | `interrupt_agent` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync |
 | `list_agents` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed to prevent cross-tier discovery). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync |
 | `pwsh` | `forbidden-runtime` | *(disabled / guarded)* | no | `shell` | Forbidden on cabinet presets (shell stripped by all 3 tiers & headless). Hard-denied by checkHardGuardSync if injected via ambient overlay/plugin |
-| `run_workflow` | `forbidden-runtime` | *(disabled / guarded)* | no | `workflow` | Forbidden across cabinet tiers (tool-workflow disabled). Hard-denied on external/sealed or confidentialRead/untrusted combinations |
+| `run_workflow` | `forbidden-runtime` | *(disabled / guarded)* | no | `workflow` | Forbidden across cabinet tiers (workflow packages removed upstream; ambient tool fails closed). Hard-denied on external/sealed or confidentialRead/untrusted combinations |
 | `send_message` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed to close cross-tier messaging bypass). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync; delegate via cabinet_ask instead |
 | `session_send_message` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-session-control cross-session messaging disabled). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync; delegate via cabinet_ask instead |
 | `shell` | `forbidden-runtime` | *(disabled / guarded)* | no | `shell` | Forbidden on cabinet presets. Hard-denied by checkHardGuardSync on confidentialRead or unsafe state |
 | `wait_agent` | `forbidden-runtime` | *(disabled / guarded)* | no | `subagent-control` | Forbidden on all cabinet tiers and headless (tool-subagent-control removed). Unconditionally hard-denied by ToolPolicy and checkHardGuardSync |
-| `workflow` | `forbidden-runtime` | *(disabled / guarded)* | no | `workflow` | Forbidden across cabinet tiers (tool-workflow disabled). Hard-denied on external/sealed or confidentialRead/untrusted combinations |
+| `workflow` | `forbidden-runtime` | *(disabled / guarded)* | no | `workflow` | Forbidden across cabinet tiers (workflow packages removed upstream; ambient tool fails closed). Hard-denied on external/sealed or confidentialRead/untrusted combinations |
 | `mcp__playwright-mcp__browser_run_code_unsafe` | `unsafe-mcp` | *(disabled / guarded)* | no | `unsafe-mcp` | Unconditionally forbidden (arbitrary host code execution). Unconditionally blocked by checkHardGuardSync |
 
 ### 三档物理天花板与 Gate 4 禁用包
@@ -86,8 +86,8 @@
 
 - `package.json` `dsh.bundle.patch` 有序序列：`patches/cabinet-core.patch.yml` → `patches/executive-shell.patch.yml`
 - `patches/cabinet-core.patch.yml` 插入节点（`- insert:`）：`cabinet-host`, `cabinet-roster`, `time-context`, `preset-cabinet-general`, `preset-cabinet-external`, `preset-cabinet-sealed`
-- `headless.patch.yml` 禁用节点（14）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-subagent-control`, `tool-workflow`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`, `tool-plugin-manager`
-- 11 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `action-cards`, `client-ui-action-cards`, `creation-recommendations`, `client-ui-creation-recommendations`, `plugin-recommendations`, `client-ui-plugin-recommendations`（外加 Gate 3 保护的 `ui-sidebar`）。
+- `headless.patch.yml` 禁用节点（13）：`cabinet-roster`, `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `plan-mode`, `tool-subagent-fork`, `tool-subagent-control`, `tool-goal`, `command-goal`, `command-compact`, `tool-agent-team`, `tool-plugin-manager`
+- 14 条安全/配置红线（禁止进入 `executive-shell.patch.yml` 或 `tools/dev/overlays/power-user.overlay.yml`）：`permission`, `message-feedback`, `skill-office`, `cua-runtime`, `ui-cua`, `desktop-product-telemetry`, `product-analytics`, `session-environment`, `action-cards`, `client-ui-action-cards`, `creation-recommendations`, `client-ui-creation-recommendations`, `plugin-recommendations`, `client-ui-plugin-recommendations`（外加 Gate 3 保护的 `ui-sidebar`）。
 
 | Vendor 行 ID | 归属 Patch 层 | `power-user.overlay.yml` | 覆写动作 | 理由（同步自 `docs/contracts/product.md`） |
 |---|---|---|---|---|
@@ -97,6 +97,7 @@
 | `preset-cordis` | `cabinet-core` | *(unchanged)* | `disabled: true` | 同上（插件开发预设默认禁用） |
 | `preset-chat` | `cabinet-core` | *(unchanged)* | `disabled: true` | 默认隐藏会话预设（自带外网工具）；运行时非 cabinet 显式预设归类 `ephemeral`，不回退成主理人分话题 |
 | `session-query-sqlite` | `cabinet-core` | *(unchanged)* | `openAt: first-search` + `dshCachePath('cabinet', 'session-search.db')` | 翻开 FTS5 派生索引，供 `cabinet-general` 受控 `session_recall` 使用 |
+| `auxiliary-model-session-title` | `cabinet-core` | *(unchanged)* | `config.model: primary` | 保持 0.3 自动标题跟随会话主请求路由；避免 0.4 默认把标题内容交给 DeepSeek Flash 辅助模型，改变提供方/计费。用户可在 profile patch 恢复 `auxiliary`/固定模型 |
 | `tool-skill` | `cabinet-core` | *(unchanged)* | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
 | `tool-fs` | `cabinet-core` | *(unchanged)* | `disabled: false` + `applyPatch: false` | 上移至全局平面（3 档预设去重），使只读席位能通过原生 `tools.restrict()` 隐藏 `write`/`edit` 线缆 Schema 并支持 HMR 复原 |
 | `agent-preset-registry` | `cabinet-core` | *(unchanged)* | `default: cabinet-general` | 设为本包默认档；用户 Settings 的 `selectedDefault` 仍具更高优先级 |
@@ -107,6 +108,9 @@
 | `skill-office` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭依赖 Python/Shell 的全局办公脚本技能（右栏文档预览继续启用） |
 | `cua-runtime` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 按已否决路线关闭 Computer Use 运行时，严禁整机桌面控制 |
 | `ui-cua` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 隐藏 CUA 的 UI 入口；开发者不得在 overlay 恢复 |
+| `desktop-product-telemetry` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 0.4 在普通 Web 默认挂载的产品遥测导出；保持 0.3 Web 不自动外发，用户另用 DSH 启动策略选择 |
+| `product-analytics` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 Web 产品分析采集；不读取账号/环境元数据，也不产生新的 Host→分析端点数据流 |
+| `session-environment` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭 0.4 把 Workspace 附加文件夹自动注册为全席位可写根的能力；等逐席 `authorizedDirs` 与 external 读写策略设计后再开 |
 | `action-cards` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 关闭回答下方推荐引擎，避免向桌面顾问用户推销「造页/造工具」并绕过席位技能围栏 |
 | `client-ui-action-cards` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上（浏览器半区） |
 | `creation-recommendations` | `cabinet-core` **[REDLINE]** | *(blocked)* | `disabled: true` | 同上：避免其 bundled 技能以默认可调用绕过席位技能围栏 |
